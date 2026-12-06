@@ -4,8 +4,8 @@ import {
   getFirestore, doc, collection, onSnapshot, setDoc, addDoc, updateDoc, deleteDoc,
   runTransaction, serverTimestamp, deleteField
 } from 'https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore.js';
-import { firebaseConfig, GEMINI_MODELS, GEMINI_TIMEOUT_MS } from './firebase-config.js';
-import { QUESTIONS, COLORS, AVATARS } from './questions.js';
+import { firebaseConfig, GEMINI_MODELS, GEMINI_TIMEOUT_MS } from './firebase-config.js?v=3';
+import { QUESTIONS, COLORS, AVATARS } from './questions.js?v=3';
 
 const LOG = '[podarunky]';
 const fbApp = initializeApp(firebaseConfig);
