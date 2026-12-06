@@ -1,0 +1,580 @@
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.11.0/firebase-app.js';
+import { getAuth, signInAnonymously, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/12.11.0/firebase-auth.js';
+import {
+  getFirestore, doc, collection, onSnapshot, setDoc, addDoc, updateDoc, deleteDoc,
+  runTransaction, serverTimestamp, deleteField
+} from 'https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore.js';
+import { firebaseConfig, GEMINI_MODELS } from './firebase-config.js';
+import { QUESTIONS, COLORS, AVATARS } from './questions.js';
+
+const LOG = '[podarunky]';
+const fbApp = initializeApp(firebaseConfig);
+const auth = getAuth(fbApp);
+const db = getFirestore(fbApp);
+
+/* ───────────── Стан ───────────── */
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} },
+  sget(k) { try { return sessionStorage.getItem(k); } catch { return null; } },
+  sset(k, v) { try { sessionStorage.setItem(k, v); } catch {} }
+};
+
+const S = {
+  error: null,
+  settings: undefined,          // undefined = ще вантажиться, null = не налаштовано
+  profiles: {}, wishes: [],
+  loaded: { settings: false, profiles: false, wishes: false },
+  me: store.get('podarunky.me'),
+  view: 'home', tab: 'family', personId: null,
+  quiz: null, ideaOpen: false, editSummary: false,
+  generating: {}, confirmKey: null, clear: [],
+  admin: store.sget('podarunky.admin') === '1', admDraft: null, admEditSum: null
+};
+
+const people = () => S.settings?.people || [];
+const P = id => people().find(p => p.id === id);
+const isAdminRoute = () => location.hash === '#admin';
+
+/* ───────────── Хелпери ───────────── */
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const joinUa = a => a.length < 2 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' та ' + a[a.length - 1];
+const low = a => a.map(x => x.toLowerCase());
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+const g = (p, m, f) => (p && p.f ? f : m);
+const uid = () => Math.random().toString(36).slice(2, 10);
+const guessFemale = name => /[ая]$/i.test(name.trim());
+
+function toast(t) {
+  const el = document.getElementById('toast');
+  el.textContent = t; el.classList.add('show');
+  clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('show'), 2200);
+}
+function daysToNY() { const n = new Date(); return Math.ceil((new Date(n.getFullYear() + 1, 0, 1) - n) / 864e5); }
+function daysWord(n) { const a = n % 10, b = n % 100; if (a === 1 && b !== 11) return 'день'; if (a >= 2 && a <= 4 && (b < 12 || b > 14)) return 'дні'; return 'днів'; }
+function safeLink(u) { u = String(u || '').trim(); if (!u) return ''; if (!/^https?:\/\//i.test(u)) u = 'https://' + u; return /^https?:\/\/[^\s<>"']+$/i.test(u) ? u : ''; }
+async function sha256(s) {
+  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('podarunky:' + s));
+  return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+}
+
+/* ───────────── Опис людини ───────────── */
+function templateSummary(p, a) {
+  const s = [];
+  if (a.free?.length) s.push(`У вільний час ${p.name} обирає ${joinUa(low(a.free))}.`);
+  if (a.giftType?.length) s.push(`Найбільше ${g(p, 'його', 'її')} тішать ${joinUa(low(a.giftType))}.`);
+  const t = [];
+  if (a.taste?.length) t.push(`зі смаків — ${joinUa(low(a.taste))}`);
+  if (a.aroma) t.push(`аромати — ${a.aroma.toLowerCase()}`);
+  if (t.length) s.push(cap(t.join('; ')) + '.');
+  const st = [];
+  if (a.style) st.push(`стиль — ${a.style.toLowerCase()}`);
+  if (a.colors?.length) st.push(`улюблені кольори — ${joinUa(low(a.colors))}`);
+  if (st.length) s.push(cap(st.join(', ')) + '.');
+  if (a.now) s.push(`Зараз у фокусі: «${a.now}».`);
+  if (a.collect) s.push(`Збирає або потребує: «${a.collect}».`);
+  if (a.dream) s.push(`Подарунок мрії: «${a.dream}».`);
+  return s.join('\n');
+}
+
+function aiPrompt(p, a) {
+  const lines = QUESTIONS.filter(q => !['sizes', 'no'].includes(q.id)).map(q => {
+    const v = a[q.id];
+    const val = Array.isArray(v) ? v.join(', ') : (v || '').trim();
+    return val ? `- ${q.title} → ${val}` : null;
+  }).filter(Boolean).join('\n');
+  return `Ти допомагаєш родині обрати новорічні подарунки. Нижче відповіді, які ${p.name} (${p.f ? 'жінка' : 'чоловік'}) дав${p.f ? 'ла' : ''} в анкеті смаків.
+
+Напиши теплий, живий опис цієї людини українською мовою: 4–6 речень від третьої особи, звертаючись до неї на ім'я. Без списків, заголовків, markdown та емодзі.
+Спирайся лише на відповіді й нічого не вигадуй. Не згадуй розміри та те, чого не варто дарувати, — їх показано окремо.
+Останнім реченням підкажи 2–3 конкретні напрямки подарунків, що випливають із відповідей.
+
+Відповіді:
+${lines}`;
+}
+
+let aiModule = null;
+async function aiText(prompt) {
+  try {
+    if (!aiModule) aiModule = await import('https://www.gstatic.com/firebasejs/12.11.0/firebase-ai.js');
+    const { getAI, getGenerativeModel, GoogleAIBackend } = aiModule;
+    const ai = getAI(fbApp, { backend: new GoogleAIBackend() });
+    for (const m of GEMINI_MODELS) {
+      try {
+        const model = getGenerativeModel(ai, { model: m });
+        const r = await model.generateContent(prompt);
+        const t = r.response.text().trim();
+        if (t) { console.log(LOG, 'AI model ok:', m); return t; }
+      } catch (e) { console.warn(LOG, 'AI model failed:', m, e?.message || e); }
+    }
+  } catch (e) { console.warn(LOG, 'AI module failed:', e?.message || e); }
+  return null;
+}
+
+async function generateSummary(pid) {
+  const p = P(pid), a = S.profiles[pid]?.answers;
+  if (!p || !a) return;
+  S.generating[pid] = true; render();
+  let text = await aiText(aiPrompt(p, a)), src = 'ai';
+  if (!text) { text = templateSummary(p, a); src = 'template'; }
+  try {
+    await setDoc(doc(db, 'profiles', pid), { summary: text, summarySource: src, updatedAt: serverTimestamp() }, { merge: true });
+    if (src === 'template') toast('Gemini зараз не відповів — збережено простий опис');
+  } catch (e) { fail(e); }
+  delete S.generating[pid]; render();
+}
+
+function summaryBlock(p) {
+  const pr = S.profiles[p.id], a = pr?.answers;
+  if (!a) return '';
+  let html = '';
+  if (S.generating[p.id]) html += `<div class="ai"><span class="spin"></span>Gemini пише опис…</div>`;
+  else html += `<div class="summary">${esc(pr.summary || templateSummary(p, a))}</div>`;
+  if (a.sizes) html += `<p class="muted mt">📏 Розміри: ${esc(a.sizes)}</p>`;
+  if (a.no) html += `<div class="warn">🚫 Не дарувати: ${esc(a.no)}</div>`;
+  return html;
+}
+
+/* ───────────── Екрани ───────────── */
+function vError() {
+  return `<div class="card"><h2>Щось пішло не так 😕</h2><p class="muted">${esc(S.error)}</p>
+  <button class="btn mt" data-a="reload">Оновити сторінку</button></div>`;
+}
+
+function vSetup() {
+  return `<div class="hero"><h1>Перший запуск</h1><p>Додай учасників — це робиться один раз</p></div>
+  <div class="card"><h3>Учасники</h3><p class="muted">Кожне ім'я з нового рядка. Пізніше все можна змінити в адмінці.</p>
+  <div class="field"><textarea id="setupNames" placeholder="Наприклад:&#10;Марія&#10;Петро"></textarea></div>
+  <label class="lbl">PIN для адмінки (4+ цифри)</label>
+  <input id="setupPin" inputmode="numeric" maxlength="12" placeholder="Наприклад, 2027">
+  <button class="btn mt" data-a="setup">Створити</button></div>`;
+}
+
+function vPick() {
+  const n = daysToNY();
+  return `<div class="hero"><span class="count">🎄 До Нового року ${n} ${daysWord(n)}</span>
+    <h1>Подарунки<br>без вгадувань</h1><p>Обери себе зі списку</p></div>
+  <div class="grid">${people().map(p => `<button class="pick" data-a="pick" data-id="${esc(p.id)}"><span class="ava lg">${esc(p.e)}</span><b>${esc(p.name)}</b></button>`).join('')}</div>
+  <a class="footer-link" href="#admin">адмін</a>`;
+}
+
+function header() {
+  const me = P(S.me);
+  return `<div class="top"><div class="who"><span class="ava">${esc(me.e)}</span><div><small>${g(me, 'Ти увійшов як', 'Ти увійшла як')}</small><b>${esc(me.name)}</b></div></div>
+  <button class="chipbtn" data-a="logout">Змінити ⟳</button></div>`;
+}
+
+function tabs() {
+  const t = [['family', '👨‍👩‍👧‍👦', 'Родина'], ['me', '📝', 'Моє'], ['claims', '🎁', 'Я дарую']];
+  return `<nav class="tabs"><div class="in">${t.map(([id, ic, l]) => `<button class="tab ${S.tab === id && S.view === 'home' ? 'on' : ''}" data-a="tab" data-t="${id}"><span>${ic}</span>${l}</button>`).join('')}</div></nav>`;
+}
+
+function vFamily() {
+  const others = people().filter(p => p.id !== S.me);
+  return `<div class="card"><h2>Родина</h2><p class="muted">Відкрий профіль, подивись смаки та застовб подарунок.</p>
+  <div class="mt">${others.map(p => {
+    const done = !!S.profiles[p.id]?.answers;
+    const items = S.wishes.filter(w => w.owner === p.id);
+    const mine = items.filter(w => w.claimedBy === S.me).length;
+    return `<div class="person" data-a="open" data-id="${esc(p.id)}"><span class="ava">${esc(p.e)}</span>
+      <div class="grow"><b>${esc(p.name)}</b><div class="row wrap-row" style="gap:6px;margin-top:3px">
+      ${done ? '<span class="tag ok">Анкета ✓</span>' : '<span class="tag no">Анкета ще чекає</span>'}
+      <span class="tag gold">Ідей: ${items.length}</span>
+      ${mine ? `<span class="tag red">Ти даруєш: ${mine}</span>` : ''}</div></div><span class="chev">›</span></div>`;
+  }).join('')}</div></div>`;
+}
+
+function wishItem(w, viewerIsOwner) {
+  const link = safeLink(w.link);
+  let act = '';
+  if (viewerIsOwner) {
+    act = `<button class="btn ghost small" data-a="delWish" data-id="${esc(w.id)}">${S.confirmKey === 'del:' + w.id ? 'Точно видалити?' : 'Видалити'}</button>`;
+  } else if (!w.claimedBy) {
+    act = `<button class="btn small" data-a="claim" data-id="${esc(w.id)}">🎁 Застовбити</button>`;
+  } else if (w.claimedBy === S.me) {
+    act = `<span class="tag ok">✓ Даруєш ти</span><button class="btn ghost small" data-a="unclaim" data-id="${esc(w.id)}">Скасувати</button>`;
+  } else {
+    const c = P(w.claimedBy);
+    act = `<span class="tag no">🔒 ${c ? `${g(c, 'Застовбив', 'Застовбила')} ${esc(c.name)}` : 'Вже застовблено'}</span>`;
+  }
+  const cls = ['wish', w.secret ? 'secret' : '', !viewerIsOwner && w.claimedBy === S.me ? 'mine' : '', !viewerIsOwner && w.claimedBy && w.claimedBy !== S.me ? 'taken' : ''].join(' ');
+  const by = w.secret && !viewerIsOwner && P(w.addedBy) ? `<div class="note">💡 Ідея від ${esc(P(w.addedBy).name)}</div>` : '';
+  return `<div class="${cls}"><b>${esc(w.title)}</b>${by}
+    ${w.note ? `<div class="note">${esc(w.note)}</div>` : ''}
+    ${link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(link)}</a>` : ''}
+    <div class="act">${act}</div></div>`;
+}
+
+function vPerson() {
+  const p = P(S.personId);
+  if (!p) { S.view = 'home'; return vFamily(); }
+  const done = !!S.profiles[p.id]?.answers;
+  const own = S.wishes.filter(w => w.owner === p.id && !w.secret);
+  const ideas = S.wishes.filter(w => w.owner === p.id && w.secret);
+  return `<button class="back" data-a="tab" data-t="family">‹ Родина</button>
+  <div class="card"><div class="row"><span class="ava lg">${esc(p.e)}</span><div><h2>${esc(p.name)}</h2>
+  <span class="tag ${done ? 'ok' : 'no'}">${done ? 'Анкету пройдено' : g(p, 'Ще не пройшов анкету', 'Ще не пройшла анкету')}</span></div></div>
+  ${done ? `<div class="mt">${summaryBlock(p)}</div>` : `<p class="muted mt">Як тільки ${esc(p.name)} заповнить анкету, тут з’явиться опис смаків.</p>`}
+  </div>
+  <div class="card"><h3>📜 Список бажань</h3>
+  ${own.length ? own.map(w => wishItem(w, false)).join('') : '<div class="empty">Поки порожньо</div>'}
+  </div>
+  <div class="card"><h3>💡 Ідеї від родини</h3>
+  <p class="hush">🤫 ${esc(p.name)} цього блоку не бачить</p>
+  ${ideas.map(w => wishItem(w, false)).join('')}
+  ${S.ideaOpen ? `<div class="field"><input id="iTitle" placeholder="Що подарувати?" maxlength="120"></div>
+    <div class="field"><input id="iNote" placeholder="Примітка (необов’язково)" maxlength="200"></div>
+    <div class="row mt"><button class="btn ghost" data-a="ideaToggle">Скасувати</button><button class="btn" data-a="addIdea">Додати й застовбити</button></div>`
+    : `<button class="btn ghost mt" data-a="ideaToggle">＋ Додати свою ідею</button>`}
+  </div>`;
+}
+
+function vMe() {
+  const me = P(S.me), pr = S.profiles[me.id];
+  const mine = S.wishes.filter(w => w.owner === me.id && !w.secret);
+  let top;
+  if (!pr?.answers) {
+    top = `<h2>Розкажи про себе 🎅</h2><p class="muted">${QUESTIONS.length} коротких питань — і родина знатиме, що тебе порадує. Займе 3 хвилини.</p>
+      <button class="btn mt" data-a="quiz">Почати анкету</button>`;
+  } else if (S.editSummary) {
+    top = `<h2>Редагування опису</h2>
+      <div class="field"><textarea id="sumEdit" style="min-height:180px" maxlength="2000">${esc(pr.summary || templateSummary(me, pr.answers))}</textarea></div>
+      <div class="row mt"><button class="btn ghost" data-a="sumCancel">Скасувати</button><button class="btn green" data-a="sumSave">Зберегти</button></div>`;
+  } else {
+    top = `<h2>Твій профіль смаків</h2><p class="muted">Так тебе бачить родина.</p><div class="mt">${summaryBlock(me)}</div>
+      <div class="row wrap-row mt">
+        <button class="btn ghost small" data-a="sumEdit">✏️ Редагувати текст</button>
+        <button class="btn ghost small" data-a="regen" ${S.generating[me.id] ? 'disabled' : ''}>✨ Перегенерувати</button>
+        <button class="btn ghost small" data-a="quiz">↺ Пройти анкету заново</button>
+      </div>`;
+  }
+  return `<div class="card">${top}</div>
+  <div class="card"><h3>📜 Мій список бажань</h3>
+  <p class="hush">🤫 Ти не бачиш, хто що застовбив — хай буде сюрприз</p>
+  ${mine.map(w => wishItem(w, true)).join('')}
+  <div class="field"><input id="wTitle" placeholder="Що хочеш отримати?" maxlength="120"></div>
+  <div class="field"><input id="wLink" placeholder="Посилання (необов’язково)" maxlength="400" inputmode="url"></div>
+  <div class="field"><input id="wNote" placeholder="Колір, розмір, примітка" maxlength="200"></div>
+  <button class="btn green mt" data-a="addWish">＋ Додати бажання</button>
+  </div>`;
+}
+
+function vClaims() {
+  const mine = S.wishes.filter(w => w.claimedBy === S.me && P(w.owner));
+  const by = {}; mine.forEach(w => (by[w.owner] = by[w.owner] || []).push(w));
+  const keys = Object.keys(by);
+  return `<div class="card"><h2>Я дарую</h2><p class="muted">Твій таємний список покупок.</p>
+  ${keys.length ? keys.map(id => {
+    const p = P(id);
+    return `<div class="mt"><div class="row"><span class="ava">${esc(p.e)}</span><b>${esc(p.name)}</b></div>
+    ${by[id].map(w => `<div class="wish mine"><b>${esc(w.title)}</b>${w.note ? `<div class="note">${esc(w.note)}</div>` : ''}
+    <div class="act"><button class="btn ghost small" data-a="unclaim" data-id="${esc(w.id)}">Скасувати</button></div></div>`).join('')}</div>`;
+  }).join('') : '<div class="empty mt">Ще нічого не застовблено.<br>Зазирни у вкладку «Родина».</div>'}
+  </div>`;
+}
+
+function vQuiz() {
+  const q = QUESTIONS[S.quiz.step], d = S.quiz.draft, n = QUESTIONS.length, i = S.quiz.step;
+  let body = '';
+  if (q.type === 'multi' || q.type === 'single') {
+    const sel = q.type === 'multi' ? (d[q.id] || []) : [d[q.id]];
+    body = `<div class="chips">${q.options.map(o => `<button class="chip ${sel.includes(o) ? 'on' : ''}" data-a="opt" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
+  } else if (q.type === 'colors') {
+    const sel = d.colors || [];
+    body = `<div class="chips">${COLORS.map(([nm, c]) => `<button class="chip swatch ${sel.includes(nm) ? 'on' : ''}" data-a="opt" data-v="${esc(nm)}"><i style="background:${c}"></i>${esc(nm)}</button>`).join('')}</div>`;
+  } else {
+    body = `<div class="field"><textarea id="qText" data-bind="quiz" maxlength="300" placeholder="${esc(q.placeholder || '')}">${esc(d[q.id] || '')}</textarea></div>`;
+  }
+  const hasVal = Array.isArray(d[q.id]) ? d[q.id].length : !!String(d[q.id] || '').trim();
+  const needs = !q.optional && q.type !== 'text';
+  return `<button class="back" data-a="quizExit">✕ Вийти</button>
+  <div class="qstep">Питання ${i + 1} з ${n}</div>
+  <div class="progress"><i style="width:${i / n * 100}%"></i></div>
+  <div class="card"><h2>${esc(q.title)}</h2>${q.hint ? `<p class="muted">${esc(q.hint)}</p>` : ''}${q.optional ? '<p class="muted">Можна пропустити</p>' : ''}
+  ${body}
+  <div class="row" style="margin-top:20px">
+    ${i > 0 ? '<button class="btn ghost" data-a="prev">Назад</button>' : ''}
+    <button class="btn" data-a="next" ${needs && !hasVal ? 'disabled' : ''}>${i === n - 1 ? 'Готово 🎉' : (!hasVal && q.optional ? 'Пропустити' : 'Далі')}</button>
+  </div></div>`;
+}
+
+/* ───────────── Адмінка ───────────── */
+function vAdminLogin() {
+  return `<button class="back" data-a="adminExit">‹ На головну</button>
+  <div class="card"><h2>Адмінка</h2><p class="muted">Введи PIN.</p>
+  <div class="field"><input id="admPin" type="password" inputmode="numeric" maxlength="12" placeholder="PIN"></div>
+  <button class="btn mt" data-a="adminLogin">Увійти</button></div>`;
+}
+
+function vAdmin() {
+  if (!S.admDraft) S.admDraft = people().map(p => ({ ...p }));
+  const ck = k => S.confirmKey === k;
+  return `<button class="back" data-a="adminExit">‹ На головну</button>
+  <div class="card"><h2>Учасники</h2><p class="muted">Емодзі · ім'я · рід. Зміни застосуються після «Зберегти».</p>
+  ${S.admDraft.map((p, i) => `<div class="adm-row">
+    <input data-bind="adm" data-i="${i}" data-k="e" value="${esc(p.e)}" maxlength="4">
+    <input data-bind="adm" data-i="${i}" data-k="name" value="${esc(p.name)}" maxlength="40">
+    <select data-bind="adm" data-i="${i}" data-k="f"><option value="1" ${p.f ? 'selected' : ''}>Ж</option><option value="0" ${!p.f ? 'selected' : ''}>Ч</option></select>
+    <button class="x" data-a="admDel" data-i="${i}">✕</button></div>`).join('')}
+  <div class="row mt"><button class="btn ghost" data-a="admAdd">＋ Додати</button><button class="btn green" data-a="admSave">Зберегти</button></div>
+  </div>
+
+  <div class="card"><h2>Анкети й описи</h2>
+  ${people().map(p => {
+    const pr = S.profiles[p.id];
+    return `<div class="adm-person"><div class="row"><span class="ava">${esc(p.e)}</span><b style="flex:1">${esc(p.name)}</b>
+      <span class="tag ${pr?.answers ? 'ok' : 'no'}">${pr?.answers ? 'пройдено' : 'немає'}</span></div>
+      ${pr?.answers ? (S.admEditSum === p.id
+        ? `<div class="field"><textarea id="admSum" style="min-height:160px">${esc(pr.summary || templateSummary(p, pr.answers))}</textarea></div>
+           <div class="row mt"><button class="btn ghost small" data-a="admSumCancel">Скасувати</button><button class="btn green small" data-a="admSumSave" data-id="${esc(p.id)}">Зберегти</button></div>`
+        : `<p class="muted mt" style="white-space:pre-line">${S.generating[p.id] ? 'Gemini пише…' : esc((pr.summary || '').slice(0, 220))}${(pr.summary || '').length > 220 ? '…' : ''}</p>
+           <div class="row wrap-row mt">
+             <button class="btn ghost small" data-a="admSumEdit" data-id="${esc(p.id)}">✏️ Текст</button>
+             <button class="btn ghost small" data-a="admRegen" data-id="${esc(p.id)}">✨ Gemini</button>
+             <button class="btn ghost small" data-a="admReset" data-id="${esc(p.id)}">${ck('reset:' + p.id) ? 'Точно скинути?' : '↺ Скинути анкету'}</button>
+           </div>`) : ''}
+    </div>`;
+  }).join('')}
+  </div>
+
+  <div class="card"><h2>Усі подарунки</h2>
+  ${S.wishes.length ? S.wishes.map(w => {
+    const o = P(w.owner), c = P(w.claimedBy);
+    return `<div class="wish ${w.secret ? 'secret' : ''}"><b>${esc(w.title)}</b>
+      <div class="note">Для: ${esc(o?.name || '—')}${w.secret ? ` · ідея від ${esc(P(w.addedBy)?.name || '—')}` : ''} · ${c ? `дарує ${esc(c.name)}` : 'вільно'}</div>
+      <div class="act">${w.claimedBy ? `<button class="btn ghost small" data-a="admUnclaim" data-id="${esc(w.id)}">Зняти бронь</button>` : ''}
+      <button class="btn ghost small" data-a="admDelWish" data-id="${esc(w.id)}">${ck('adel:' + w.id) ? 'Точно видалити?' : 'Видалити'}</button></div></div>`;
+  }).join('') : '<div class="empty">Поки нічого</div>'}
+  </div>
+
+  <div class="card"><h2>PIN</h2>
+  <div class="field"><input id="admNewPin" inputmode="numeric" maxlength="12" placeholder="Новий PIN"></div>
+  <button class="btn ghost mt" data-a="admPinSave">Змінити PIN</button>
+  <button class="btn mt" data-a="adminLogout">Вийти з адмінки</button></div>`;
+}
+
+/* ───────────── Рендер ───────────── */
+function view() {
+  if (S.error) return vError();
+  if (S.settings === undefined || !S.loaded.profiles || !S.loaded.wishes) return `<div class="loading">🎄<br>Завантаження…</div>`;
+  if (S.settings === null) return vSetup();
+  if (isAdminRoute()) return S.admin ? vAdmin() : vAdminLogin();
+  if (!S.me || !P(S.me)) return vPick();
+  if (S.view === 'quiz' && S.quiz) return vQuiz();
+  let html = header();
+  if (S.view === 'person') html += vPerson();
+  else html += ({ family: vFamily, me: vMe, claims: vClaims }[S.tab] || vFamily)();
+  return html + tabs();
+}
+
+function render() {
+  const app = document.getElementById('app');
+  const saved = {};
+  app.querySelectorAll('input[id],textarea[id]').forEach(el => { if (!el.dataset.bind) saved[el.id] = el.value; });
+  const act = document.activeElement;
+  const actId = act && app.contains(act) && act.id ? act.id : null;
+  let sel = null; try { sel = actId ? [act.selectionStart, act.selectionEnd] : null; } catch {}
+  app.innerHTML = view();
+  for (const [id, v] of Object.entries(saved)) {
+    if (S.clear.includes(id)) continue;
+    const el = document.getElementById(id); if (el && !el.dataset.bind) el.value = v;
+  }
+  S.clear = [];
+  if (actId) { const el = document.getElementById(actId); if (el) { el.focus(); try { if (sel) el.setSelectionRange(sel[0], sel[1]); } catch {} } }
+}
+
+function fail(e) {
+  console.error(LOG, e);
+  const msg = String(e?.code || e?.message || e);
+  if (msg.includes('permission')) toast('Немає доступу до бази — перевір правила Firestore');
+  else toast('Не вдалося зберегти. Спробуй ще раз');
+}
+
+/* ───────────── Дії ───────────── */
+const val = id => (document.getElementById(id)?.value || '').trim();
+
+async function onAction(el) {
+  const a = el.dataset.a, id = el.dataset.id;
+  if (a !== 'delWish' && a !== 'admReset' && a !== 'admDelWish') S.confirmKey = null;
+
+  switch (a) {
+    case 'reload': location.reload(); return;
+    case 'setup': {
+      const names = val('setupNames').split('\n').map(s => s.trim()).filter(Boolean);
+      const pin = val('setupPin');
+      if (!names.length) return toast('Додай хоча б одне ім’я');
+      if (pin.length < 4) return toast('PIN має бути від 4 символів');
+      const list = names.map((n, i) => ({ id: 'p_' + uid(), name: n.slice(0, 40), f: guessFemale(n) ? 1 : 0, e: AVATARS[i % AVATARS.length] }));
+      try { await setDoc(doc(db, 'meta', 'settings'), { people: list, adminPinHash: await sha256(pin) }); toast('Готово! 🎉'); }
+      catch (e) { fail(e); }
+      return;
+    }
+    case 'pick': S.me = id; store.set('podarunky.me', id); S.view = 'home'; S.tab = S.profiles[id]?.answers ? 'family' : 'me'; break;
+    case 'logout': S.me = null; store.set('podarunky.me', null); S.view = 'home'; break;
+    case 'tab': S.view = 'home'; S.tab = el.dataset.t; S.ideaOpen = false; S.editSummary = false; window.scrollTo(0, 0); break;
+    case 'open': S.view = 'person'; S.personId = id; S.ideaOpen = false; window.scrollTo(0, 0); break;
+
+    case 'claim':
+      try {
+        await runTransaction(db, async tx => {
+          const ref = doc(db, 'wishes', id); const s = await tx.get(ref);
+          if (!s.exists()) throw new Error('gone');
+          if (s.data().claimedBy) throw new Error('taken');
+          tx.update(ref, { claimedBy: S.me });
+        });
+        toast('Застовблено! 🎁');
+      } catch (e) { e.message === 'taken' ? toast('Хтось уже встиг застовбити 🙈') : fail(e); }
+      return;
+    case 'unclaim':
+      try {
+        await runTransaction(db, async tx => {
+          const ref = doc(db, 'wishes', id); const s = await tx.get(ref);
+          if (s.exists() && s.data().claimedBy === S.me) tx.update(ref, { claimedBy: null });
+        });
+        toast('Бронь знято');
+      } catch (e) { fail(e); }
+      return;
+    case 'delWish':
+      if (S.confirmKey !== 'del:' + id) { S.confirmKey = 'del:' + id; break; }
+      S.confirmKey = null;
+      try { await deleteDoc(doc(db, 'wishes', id)); } catch (e) { fail(e); }
+      return;
+    case 'addWish': {
+      const t = val('wTitle'); if (!t) return toast('Напиши, що хочеш');
+      try {
+        await addDoc(collection(db, 'wishes'), { owner: S.me, addedBy: S.me, secret: false, title: t.slice(0, 120), link: val('wLink').slice(0, 400), note: val('wNote').slice(0, 200), claimedBy: null, createdAt: serverTimestamp() });
+        S.clear = ['wTitle', 'wLink', 'wNote']; toast('Додано до списку ✨');
+      } catch (e) { fail(e); }
+      break;
+    }
+    case 'ideaToggle': S.ideaOpen = !S.ideaOpen; break;
+    case 'addIdea': {
+      const t = val('iTitle'); if (!t) return toast('Напиши ідею');
+      try {
+        await addDoc(collection(db, 'wishes'), { owner: S.personId, addedBy: S.me, secret: true, title: t.slice(0, 120), link: '', note: val('iNote').slice(0, 200), claimedBy: S.me, createdAt: serverTimestamp() });
+        S.ideaOpen = false; toast('Ідею додано й застовблено 🤫');
+      } catch (e) { fail(e); }
+      break;
+    }
+
+    case 'quiz': S.view = 'quiz'; S.quiz = { step: 0, draft: JSON.parse(JSON.stringify(S.profiles[S.me]?.answers || {})) }; window.scrollTo(0, 0); break;
+    case 'quizExit': S.view = 'home'; S.tab = 'me'; S.quiz = null; break;
+    case 'opt': {
+      const q = QUESTIONS[S.quiz.step], d = S.quiz.draft, v = el.dataset.v;
+      if (q.type === 'single') d[q.id] = d[q.id] === v ? '' : v;
+      else {
+        const arr = d[q.id] || []; const k = arr.indexOf(v);
+        if (k >= 0) arr.splice(k, 1);
+        else { if (q.type === 'colors' && arr.length >= 5) return toast('Не більше п’яти'); arr.push(v); }
+        d[q.id] = arr;
+      }
+      break;
+    }
+    case 'prev': S.quiz.step--; break;
+    case 'next':
+      if (S.quiz.step < QUESTIONS.length - 1) { S.quiz.step++; window.scrollTo(0, 0); break; }
+      {
+        const answers = S.quiz.draft, me = S.me;
+        S.quiz = null; S.view = 'home'; S.tab = 'me'; S.editSummary = false;
+        try {
+          await setDoc(doc(db, 'profiles', me), { answers, updatedAt: serverTimestamp() }, { merge: true });
+          S.profiles[me] = { ...(S.profiles[me] || {}), answers };
+          toast('Анкету збережено 🎉');
+          generateSummary(me);
+        } catch (e) { fail(e); }
+      }
+      break;
+
+    case 'sumEdit': S.editSummary = true; break;
+    case 'sumCancel': S.editSummary = false; break;
+    case 'sumSave':
+      try { await setDoc(doc(db, 'profiles', S.me), { summary: val('sumEdit'), summarySource: 'manual', updatedAt: serverTimestamp() }, { merge: true }); S.editSummary = false; toast('Опис збережено'); }
+      catch (e) { fail(e); }
+      break;
+    case 'regen': generateSummary(S.me); return;
+
+    /* адмінка */
+    case 'adminExit': history.replaceState(null, '', location.pathname); break;
+    case 'adminLogin':
+      if ((await sha256(val('admPin'))) === S.settings.adminPinHash) { S.admin = true; store.sset('podarunky.admin', '1'); S.admDraft = null; }
+      else return toast('Невірний PIN');
+      break;
+    case 'adminLogout': S.admin = false; store.sset('podarunky.admin', '0'); history.replaceState(null, '', location.pathname); break;
+    case 'admAdd': S.admDraft.push({ id: 'p_' + uid(), name: '', f: 0, e: AVATARS[S.admDraft.length % AVATARS.length] }); break;
+    case 'admDel': S.admDraft.splice(+el.dataset.i, 1); break;
+    case 'admSave': {
+      const list = S.admDraft.map(p => ({ ...p, name: p.name.trim().slice(0, 40), e: (p.e || '🎁').trim() })).filter(p => p.name);
+      try { await updateDoc(doc(db, 'meta', 'settings'), { people: list }); S.admDraft = null; toast('Учасників збережено'); } catch (e) { fail(e); }
+      break;
+    }
+    case 'admSumEdit': S.admEditSum = id; break;
+    case 'admSumCancel': S.admEditSum = null; break;
+    case 'admSumSave':
+      try { await setDoc(doc(db, 'profiles', id), { summary: val('admSum'), summarySource: 'manual', updatedAt: serverTimestamp() }, { merge: true }); S.admEditSum = null; toast('Збережено'); }
+      catch (e) { fail(e); }
+      break;
+    case 'admRegen': generateSummary(id); return;
+    case 'admReset':
+      if (S.confirmKey !== 'reset:' + id) { S.confirmKey = 'reset:' + id; break; }
+      S.confirmKey = null;
+      try { await setDoc(doc(db, 'profiles', id), { answers: deleteField(), summary: deleteField(), summarySource: deleteField() }, { merge: true }); toast('Анкету скинуто'); }
+      catch (e) { fail(e); }
+      return;
+    case 'admUnclaim':
+      try { await updateDoc(doc(db, 'wishes', id), { claimedBy: null }); toast('Бронь знято'); } catch (e) { fail(e); }
+      return;
+    case 'admDelWish':
+      if (S.confirmKey !== 'adel:' + id) { S.confirmKey = 'adel:' + id; break; }
+      S.confirmKey = null;
+      try { await deleteDoc(doc(db, 'wishes', id)); } catch (e) { fail(e); }
+      return;
+    case 'admPinSave': {
+      const pin = val('admNewPin'); if (pin.length < 4) return toast('PIN має бути від 4 символів');
+      try { await updateDoc(doc(db, 'meta', 'settings'), { adminPinHash: await sha256(pin) }); S.clear = ['admNewPin']; toast('PIN змінено'); } catch (e) { fail(e); }
+      break;
+    }
+  }
+  render();
+}
+
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-a]');
+  if (!el) return;
+  onAction(el).catch(fail);
+});
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.dataset.bind === 'quiz' && S.quiz) {
+    S.quiz.draft[QUESTIONS[S.quiz.step].id] = t.value;
+  } else if (t.dataset.bind === 'adm' && S.admDraft) {
+    const row = S.admDraft[+t.dataset.i]; if (!row) return;
+    row[t.dataset.k] = t.dataset.k === 'f' ? +t.value : t.value;
+  }
+});
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset.bind === 'adm' && t.dataset.k === 'f' && S.admDraft) S.admDraft[+t.dataset.i].f = +t.value;
+});
+window.addEventListener('hashchange', () => { S.confirmKey = null; render(); });
+
+/* ───────────── Запуск ───────────── */
+let subscribed = false;
+function subscribe() {
+  if (subscribed) return; subscribed = true;
+  const onErr = e => { console.error(LOG, e); S.error = String(e?.code || '').includes('permission') ? 'База даних не пускає: потрібно налаштувати правила доступу Firestore.' : 'Не вдалося з’єднатися з базою даних.'; render(); };
+  onSnapshot(doc(db, 'meta', 'settings'), s => { S.settings = s.exists() ? s.data() : null; S.loaded.settings = true; render(); }, onErr);
+  onSnapshot(collection(db, 'profiles'), qs => { const m = {}; qs.forEach(d => { m[d.id] = d.data(); }); S.profiles = m; S.loaded.profiles = true; render(); }, onErr);
+  onSnapshot(collection(db, 'wishes'), qs => {
+    S.wishes = qs.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (a.createdAt?.seconds || 0) - (b.createdAt?.seconds || 0));
+    S.loaded.wishes = true; render();
+  }, onErr);
+}
+
+onAuthStateChanged(auth, user => { if (user) subscribe(); });
+signInAnonymously(auth).catch(e => {
+  console.error(LOG, e);
+  S.error = String(e?.code || '').includes('admin-restricted') || String(e?.code || '').includes('operation-not-allowed')
+    ? 'У Firebase не увімкнено анонімний вхід (Authentication → Anonymous).'
+    : 'Не вдалося підключитися до Firebase.';
+  render();
+});
