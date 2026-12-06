@@ -4,7 +4,7 @@ import {
   getFirestore, doc, collection, onSnapshot, setDoc, addDoc, updateDoc, deleteDoc,
   runTransaction, serverTimestamp, deleteField
 } from 'https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore.js';
-import { firebaseConfig, GEMINI_MODELS } from './firebase-config.js';
+import { firebaseConfig, GEMINI_MODELS, GEMINI_TIMEOUT_MS } from './firebase-config.js';
 import { QUESTIONS, COLORS, AVATARS } from './questions.js';
 
 const LOG = '[podarunky]';
@@ -102,7 +102,10 @@ async function aiText(prompt) {
     for (const m of GEMINI_MODELS) {
       try {
         const model = getGenerativeModel(ai, { model: m });
-        const r = await model.generateContent(prompt);
+        const r = await Promise.race([
+          model.generateContent(prompt),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), GEMINI_TIMEOUT_MS))
+        ]);
         const t = r.response.text().trim();
         if (t) { console.log(LOG, 'AI model ok:', m); return t; }
       } catch (e) { console.warn(LOG, 'AI model failed:', m, e?.message || e); }

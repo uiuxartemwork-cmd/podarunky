@@ -9,4 +9,6 @@ export const firebaseConfig = {
 };
 
 // Моделі Gemini у порядку спроб: якщо перша недоступна, береться наступна.
-export const GEMINI_MODELS = ['gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3-flash-preview', 'gemini-2.5-flash'];
+// Перевірено 06.12.2026: gemini-3-flash-preview відповідає; 3.6/3.5-flash зависали, 2.5-flash недоступна новим проєктам.
+export const GEMINI_MODELS = ['gemini-3-flash-preview', 'gemini-3.5-flash-lite'];
+export const GEMINI_TIMEOUT_MS = 25000;
