@@ -4,8 +4,8 @@ import {
   getFirestore, doc, collection, onSnapshot, setDoc, addDoc, updateDoc, deleteDoc,
   runTransaction, serverTimestamp, deleteField
 } from 'https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore.js';
-import { firebaseConfig, GEMINI_MODELS, GEMINI_TIMEOUT_MS } from './firebase-config.js?v=3';
-import { QUESTIONS, COLORS, AVATARS } from './questions.js?v=3';
+import { firebaseConfig, GEMINI_MODELS, GEMINI_TIMEOUT_MS } from './firebase-config.js?v=4';
+import { QUESTIONS, COLORS, AVATARS } from './questions.js?v=4';
 
 const LOG = '[podarunky]';
 const fbApp = initializeApp(firebaseConfig);
@@ -44,6 +44,9 @@ const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 const g = (p, m, f) => (p && p.f ? f : m);
 const uid = () => Math.random().toString(36).slice(2, 10);
 const guessFemale = name => /[ая]$/i.test(name.trim());
+// «Власна відповідь» зберігається поруч із питанням: <id>Own
+const ownOf = (a, id) => String(a[id + 'Own'] || '').trim();
+const picked = (a, id) => [...(Array.isArray(a[id]) ? a[id] : (a[id] ? [a[id]] : [])), ...(ownOf(a, id) ? [ownOf(a, id)] : [])];
 
 function toast(t) {
   const el = document.getElementById('toast');
@@ -61,15 +64,16 @@ async function sha256(s) {
 /* ───────────── Опис людини ───────────── */
 function templateSummary(p, a) {
   const s = [];
-  if (a.free?.length) s.push(`У вільний час ${p.name} обирає ${joinUa(low(a.free))}.`);
-  if (a.giftType?.length) s.push(`Найбільше ${g(p, 'його', 'її')} тішать ${joinUa(low(a.giftType))}.`);
+  const L = id => joinUa(low(picked(a, id)));
+  if (L('free')) s.push(`У вільний час ${p.name} обирає ${L('free')}.`);
+  if (L('giftType')) s.push(`Найбільше ${g(p, 'його', 'її')} тішать ${L('giftType')}.`);
   const t = [];
-  if (a.taste?.length) t.push(`зі смаків — ${joinUa(low(a.taste))}`);
-  if (a.aroma) t.push(`аромати — ${a.aroma.toLowerCase()}`);
+  if (L('taste')) t.push(`зі смаків — ${L('taste')}`);
+  if (L('aroma')) t.push(`аромати — ${L('aroma')}`);
   if (t.length) s.push(cap(t.join('; ')) + '.');
   const st = [];
-  if (a.style) st.push(`стиль — ${a.style.toLowerCase()}`);
-  if (a.colors?.length) st.push(`улюблені кольори — ${joinUa(low(a.colors))}`);
+  if (L('style')) st.push(`стиль — ${L('style')}`);
+  if (L('colors')) st.push(`улюблені кольори — ${L('colors')}`);
   if (st.length) s.push(cap(st.join(', ')) + '.');
   if (a.now) s.push(`Зараз у фокусі: «${a.now}».`);
   if (a.collect) s.push(`Збирає або потребує: «${a.collect}».`);
@@ -79,8 +83,7 @@ function templateSummary(p, a) {
 
 function aiPrompt(p, a) {
   const lines = QUESTIONS.filter(q => !['sizes', 'no'].includes(q.id)).map(q => {
-    const v = a[q.id];
-    const val = Array.isArray(v) ? v.join(', ') : (v || '').trim();
+    const val = q.type === 'text' ? String(a[q.id] || '').trim() : picked(a, q.id).join(', ');
     return val ? `- ${q.title} → ${val}` : null;
   }).filter(Boolean).join('\n');
   return `Ти допомагаєш родині обрати новорічні подарунки. Нижче відповіді, які ${p.name} (${p.f ? 'жінка' : 'чоловік'}) дав${p.f ? 'ла' : ''} в анкеті смаків.
@@ -288,7 +291,9 @@ function vQuiz() {
   } else {
     body = `<div class="field"><textarea id="qText" data-bind="quiz" maxlength="300" placeholder="${esc(q.placeholder || '')}">${esc(d[q.id] || '')}</textarea></div>`;
   }
-  const hasVal = Array.isArray(d[q.id]) ? d[q.id].length : !!String(d[q.id] || '').trim();
+  if (q.type !== 'text') body += `<label class="lbl" for="qOwn">Власна відповідь</label>
+    <input id="qOwn" data-bind="quizOwn" maxlength="120" placeholder="Напиши свій варіант" value="${esc(d[q.id + 'Own'] || '')}">`;
+  const hasVal = q.type === 'text' ? !!String(d[q.id] || '').trim() : picked(d, q.id).length > 0;
   const needs = !q.optional && q.type !== 'text';
   return `<button class="back" data-a="quizExit">✕ Вийти</button>
   <div class="qstep">Питання ${i + 1} з ${n}</div>
@@ -549,6 +554,11 @@ document.addEventListener('input', e => {
   const t = e.target;
   if (t.dataset.bind === 'quiz' && S.quiz) {
     S.quiz.draft[QUESTIONS[S.quiz.step].id] = t.value;
+  } else if (t.dataset.bind === 'quizOwn' && S.quiz) {
+    const q = QUESTIONS[S.quiz.step];
+    S.quiz.draft[q.id + 'Own'] = t.value;
+    const btn = document.querySelector('[data-a="next"]');
+    if (btn && !q.optional) btn.disabled = picked(S.quiz.draft, q.id).length === 0;
   } else if (t.dataset.bind === 'adm' && S.admDraft) {
     const row = S.admDraft[+t.dataset.i]; if (!row) return;
     row[t.dataset.k] = t.dataset.k === 'f' ? +t.value : t.value;
