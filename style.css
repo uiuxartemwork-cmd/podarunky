@@ -10,6 +10,7 @@
   --muted:#6c7871;
   --pine:#1d4a39;
   --red:#cf4a3d; --red-soft:#f8ddd6;
+  --orange:#d26a22;        /* головні кнопки */
   --gold:#f2c66d; --gold-soft:#fdf3d7;
   --green-soft:#e6efe6;
   --r:26px;
@@ -22,7 +23,7 @@ body{min-height:100vh}
 button,input,textarea,select{font:inherit;color:inherit}
 button{cursor:pointer}
 :focus-visible{outline:3px solid var(--gold);outline-offset:2px}
-.wrap{max-width:520px;margin:0 auto;padding:0 16px 124px}
+.wrap{position:relative;z-index:1;max-width:520px;margin:0 auto;padding:0 16px 124px}
 h1,h2,h3{font-family:var(--font-display);font-weight:700;line-height:1.15}
 .loading{text-align:center;padding-top:30vh;font-size:16px;color:var(--on-bg-muted)}
 .loading:first-line{font-size:40px}
@@ -32,6 +33,15 @@ h1,h2,h3{font-family:var(--font-display);font-weight:700;line-height:1.15}
 .glow{animation:glow 2.8s ease-in-out infinite alternate}
 circle.glow:nth-of-type(even){animation-delay:-1.4s}
 @keyframes glow{from{opacity:.12}to{opacity:.36}}
+
+/* сніг за вікном */
+.winsnow circle{animation:winsnow var(--d) linear var(--dl) infinite}
+@keyframes winsnow{from{transform:translate(0,-158px)}to{transform:translate(var(--dx),0)}}
+
+/* боке на фоні */
+.bokeh{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
+.bokeh i{position:absolute;border-radius:50%;opacity:var(--lo);animation:bokeh var(--d) ease-in-out var(--dl) infinite;will-change:opacity,transform}
+@keyframes bokeh{0%,100%{opacity:var(--lo);transform:translateY(0) scale(1)}50%{opacity:var(--hi);transform:translateY(-14px) scale(1.06)}}
 
 /* перший екран */
 .hero{padding:6px 2px 18px}
@@ -73,7 +83,7 @@ circle.glow:nth-of-type(even){animation-delay:-1.4s}
 .mt{margin-top:12px}
 
 /* кнопки */
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:100%;min-height:58px;padding:0 18px;border:0;border-radius:20px;background:var(--red);color:#fff;font-weight:900;font-size:18px;line-height:1.1}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:100%;min-height:58px;padding:0 18px;border:0;border-radius:20px;background:var(--orange);color:#fff;font-weight:900;font-size:18px;line-height:1.1}
 .btn.ghost{background:var(--soft);color:var(--ink)}
 .btn.green{background:var(--pine)}
 .btn.small{width:auto;min-height:46px;padding:0 15px;font-size:15px;font-weight:800;border-radius:15px}
@@ -151,4 +161,4 @@ label.lbl{display:block;font-size:15px;font-weight:800;color:var(--ink);margin:1
 .x{border:0;background:var(--soft);color:var(--ink);border-radius:14px;height:48px;font-size:16px}
 .adm-person{border-top:2px solid var(--soft);padding-top:12px;margin-top:12px}
 
-@media (prefers-reduced-motion:reduce){*{animation:none !important;transition:none !important}}
+@media (prefers-reduced-motion:reduce){*{animation:none !important;transition:none !important}.winsnow circle{transform:translateY(var(--rest))}}

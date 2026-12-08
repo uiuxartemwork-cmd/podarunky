@@ -4,9 +4,9 @@ import {
   getFirestore, doc, collection, onSnapshot, setDoc, addDoc, updateDoc, deleteDoc,
   runTransaction, serverTimestamp, deleteField
 } from 'https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore.js';
-import { firebaseConfig, GEMINI_MODELS, GEMINI_TIMEOUT_MS } from './firebase-config.js?v=11';
-import { QUESTIONS, STEPS, COLORS } from './questions.js?v=11';
-import { avatar, AVATAR_KEYS, AVATAR_LABELS } from './avatars.js?v=11';
+import { firebaseConfig, GEMINI_MODELS, GEMINI_TIMEOUT_MS } from './firebase-config.js?v=12';
+import { QUESTIONS, STEPS, COLORS } from './questions.js?v=12';
+import { avatar, AVATAR_KEYS, AVATAR_LABELS } from './avatars.js?v=12';
 
 const LOG = '[podarunky]';
 const fbApp = initializeApp(firebaseConfig);
@@ -167,6 +167,17 @@ const GARLAND = (() => {
     pts.map(([x, y], i) => `<circle class="glow" cx="${x}" cy="${y + 7}" r="13" fill="#f2c66d" opacity=".24"/><rect x="${x - 1.5}" y="${y - 1}" width="3" height="4" fill="#0b2019"/><ellipse cx="${x}" cy="${y + 8}" rx="4" ry="5.5" fill="${i % 2 ? '#ee7a66' : '#f2c66d'}"/>`).join('');
 })();
 const garland = () => `<svg class="garland" viewBox="0 0 342 50" aria-hidden="true">${GARLAND}</svg>`;
+// Сніжинки за вікном: падають зверху до землі й ховаються за кучугурою
+const WINDOW_SNOW = (() => {
+  let h = '';
+  for (let i = 0; i < 22; i++) {
+    const x = 104 + Math.random() * 134, r = (0.9 + Math.random() * 1.3).toFixed(2);
+    const d = (6 + Math.random() * 6).toFixed(1), dl = (-Math.random() * 12).toFixed(1);
+    const dx = ((Math.random() - 0.5) * 14).toFixed(1), rest = (-150 + Math.random() * 140).toFixed(0);
+    h += `<circle cx="${x.toFixed(1)}" cy="192" r="${r}" style="--d:${d}s;--dl:${dl}s;--dx:${dx}px;--rest:${rest}px"/>`;
+  }
+  return `<g class="winsnow" fill="#fff">${h}</g>`;
+})();
 const SCENE = `<svg viewBox="0 0 342 236" aria-hidden="true">
   <defs><linearGradient id="vsky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0c2230"/><stop offset="1" stop-color="#2b5661"/></linearGradient>
   <radialGradient id="vwarm"><stop offset="0" stop-color="#f2c66d" stop-opacity=".16"/><stop offset="1" stop-color="#f2c66d" stop-opacity="0"/></radialGradient>
@@ -175,7 +186,7 @@ const SCENE = `<svg viewBox="0 0 342 236" aria-hidden="true">
   <g clip-path="url(#vwin)">
     <rect x="100" y="40" width="142" height="176" fill="url(#vsky)"/>
     <circle cx="208" cy="86" r="26" fill="#f6dfa6" opacity=".14"/><circle cx="208" cy="86" r="15" fill="#f6dfa6"/>
-    <g fill="#fff"><circle cx="120" cy="98" r="1.8"/><circle cx="142" cy="70" r="1.5"/><circle cx="160" cy="112" r="1.8"/><circle cx="186" cy="60" r="1.4"/><circle cx="226" cy="124" r="1.8"/><circle cx="128" cy="140" r="1.5"/><circle cx="196" cy="146" r="1.6"/><circle cx="150" cy="160" r="1.3"/><circle cx="222" cy="160" r="1.4"/><circle cx="182" cy="96" r="1.3"/></g>
+    ${WINDOW_SNOW}
     <g fill="#10302a"><path d="M130 150 l8 12 h-4 l7 11 h-5 l7 12 h-26 l7-12 h-5 l7-11 h-4z"/><path d="M214 156 l7 10 h-4 l6 10 h-4 l6 10 h-22 l6-10 h-4 l6-10 h-4z"/></g>
     <path d="M100 188 C130 174 160 186 190 182 S230 172 242 178 V216 H100Z" fill="#e3ebe2"/>
   </g>
@@ -631,6 +642,20 @@ document.addEventListener('change', e => {
   if (t.dataset.bind === 'adm' && t.dataset.k === 'f' && S.admDraft) S.admDraft[+t.dataset.i].f = +t.value;
 });
 window.addEventListener('hashchange', () => { S.confirmKey = null; render(); });
+
+/* ───────────── Боке на фоні ───────────── */
+(() => {
+  const colors = ['242,198,109', '242,198,109', '238,122,102', '246,223,166', '159,211,176'];
+  const el = document.createElement('div');
+  el.className = 'bokeh'; el.setAttribute('aria-hidden', 'true');
+  el.innerHTML = Array.from({ length: 16 }, (_, i) => {
+    const s = Math.round(40 + Math.random() * 110), c = colors[i % colors.length];
+    return `<i style="left:${(Math.random() * 100).toFixed(1)}%;top:${(Math.random() * 100).toFixed(1)}%;width:${s}px;height:${s}px;margin:${-s / 2}px 0 0 ${-s / 2}px;` +
+      `background:radial-gradient(circle closest-side,rgba(${c},1) 0,rgba(${c},.85) 45%,rgba(${c},0) 100%);` +
+      `--lo:${(0.04 + Math.random() * 0.05).toFixed(3)};--hi:${(0.14 + Math.random() * 0.14).toFixed(3)};--d:${(5 + Math.random() * 6).toFixed(1)}s;--dl:${(-Math.random() * 10).toFixed(1)}s"></i>`;
+  }).join('');
+  document.body.prepend(el);
+})();
 
 /* ───────────── Запуск ───────────── */
 let subscribed = false;
