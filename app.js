@@ -4,8 +4,9 @@ import {
   getFirestore, doc, collection, onSnapshot, setDoc, addDoc, updateDoc, deleteDoc,
   runTransaction, serverTimestamp, deleteField
 } from 'https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore.js';
-import { firebaseConfig, GEMINI_MODELS, GEMINI_TIMEOUT_MS } from './firebase-config.js?v=5';
-import { QUESTIONS, STEPS, COLORS, AVATARS } from './questions.js?v=5';
+import { firebaseConfig, GEMINI_MODELS, GEMINI_TIMEOUT_MS } from './firebase-config.js?v=6';
+import { QUESTIONS, STEPS, COLORS } from './questions.js?v=6';
+import { avatar, AVATAR_KEYS, AVATAR_LABELS } from './avatars.js?v=6';
 
 const LOG = '[podarunky]';
 const fbApp = initializeApp(firebaseConfig);
@@ -44,6 +45,7 @@ const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 const g = (p, m, f) => (p && p.f ? f : m);
 const uid = () => Math.random().toString(36).slice(2, 10);
 const guessFemale = name => /[ая]$/i.test(name.trim());
+const ava = (p, cls = '') => `<span class="ava${cls}">${avatar(p.e) || esc(p.e)}</span>`;
 // «Власна відповідь» зберігається поруч із питанням: <id>Own
 const ownOf = (a, id) => String(a[id + 'Own'] || '').trim();
 const picked = (a, id) => [...(Array.isArray(a[id]) ? a[id] : (a[id] ? [a[id]] : [])), ...(ownOf(a, id) ? [ownOf(a, id)] : [])];
@@ -159,25 +161,59 @@ function vSetup() {
   <button class="btn mt" data-a="setup">Створити</button></div>`;
 }
 
+const GARLAND = (() => {
+  const pts = [[30.8, 23.7], [66.4, 31.1], [101.6, 32.3], [136.4, 27.3], [171, 16], [205.6, 27.3], [240.4, 32.3], [275.6, 31.1], [311.2, 23.7]];
+  return `<path d="M-5 10 Q85 52 171 16 Q257 52 347 10" fill="none" stroke="#0b2019" stroke-width="2"/>` +
+    pts.map(([x, y], i) => `<circle class="glow" cx="${x}" cy="${y + 7}" r="13" fill="#f2c66d" opacity=".24"/><rect x="${x - 1.5}" y="${y - 1}" width="3" height="4" fill="#0b2019"/><ellipse cx="${x}" cy="${y + 8}" rx="4" ry="5.5" fill="${i % 2 ? '#ee7a66' : '#f2c66d'}"/>`).join('');
+})();
+const garland = () => `<svg class="garland" viewBox="0 0 342 50" aria-hidden="true">${GARLAND}</svg>`;
+const SCENE = `<svg viewBox="0 0 342 236" aria-hidden="true">
+  <defs><linearGradient id="vsky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0c2230"/><stop offset="1" stop-color="#2b5661"/></linearGradient>
+  <radialGradient id="vwarm"><stop offset="0" stop-color="#f2c66d" stop-opacity=".16"/><stop offset="1" stop-color="#f2c66d" stop-opacity="0"/></radialGradient>
+  <clipPath id="vwin"><path d="M100 214 V114 a71 71 0 0 1 142 0 V214Z"/></clipPath></defs>
+  <ellipse cx="171" cy="140" rx="170" ry="110" fill="url(#vwarm)"/>
+  <g clip-path="url(#vwin)">
+    <rect x="100" y="40" width="142" height="176" fill="url(#vsky)"/>
+    <circle cx="208" cy="86" r="26" fill="#f6dfa6" opacity=".14"/><circle cx="208" cy="86" r="15" fill="#f6dfa6"/>
+    <g fill="#fff"><circle cx="120" cy="98" r="1.8"/><circle cx="142" cy="70" r="1.5"/><circle cx="160" cy="112" r="1.8"/><circle cx="186" cy="60" r="1.4"/><circle cx="226" cy="124" r="1.8"/><circle cx="128" cy="140" r="1.5"/><circle cx="196" cy="146" r="1.6"/><circle cx="150" cy="160" r="1.3"/><circle cx="222" cy="160" r="1.4"/><circle cx="182" cy="96" r="1.3"/></g>
+    <g fill="#10302a"><path d="M130 150 l8 12 h-4 l7 11 h-5 l7 12 h-26 l7-12 h-5 l7-11 h-4z"/><path d="M214 156 l7 10 h-4 l6 10 h-4 l6 10 h-22 l6-10 h-4 l6-10 h-4z"/></g>
+    <path d="M100 188 C130 174 160 186 190 182 S230 172 242 178 V216 H100Z" fill="#e3ebe2"/>
+  </g>
+  <path d="M100 214 V114 a71 71 0 0 1 142 0 V214" fill="none" stroke="#fbf3e3" stroke-width="6"/>
+  <path d="M171 43 V214 M100 136 H242" stroke="#fbf3e3" stroke-width="4"/>
+  <rect x="82" y="212" width="178" height="10" rx="4" fill="#fbf3e3"/>
+  <g transform="translate(112 190)"><rect width="22" height="22" rx="4" fill="#cf4a3d"/><path d="M22 6 h4 a5 5 0 0 1 0 10 h-4" fill="none" stroke="#cf4a3d" stroke-width="3"/><path d="M7 -5 c-3-4 3-6 0-10 M14 -5 c-3-4 3-6 0-10" fill="none" stroke="#fbf3e3" stroke-width="2" stroke-linecap="round" opacity=".6"/></g>
+  <g transform="translate(150 196)"><rect width="18" height="16" fill="#2d6a50"/><rect x="7" width="4" height="16" fill="#f2c66d"/><path d="M9 0 c-7-9-11 0 0 0 c7-9 11 0 0 0" fill="none" stroke="#f2c66d" stroke-width="2"/></g>
+  <g transform="translate(214 186)"><circle class="glow" cx="6" cy="-8" r="18" fill="#f2c66d" opacity=".2"/><rect width="12" height="26" rx="2" fill="#fbf3e3"/><path d="M6 -13 c5 6 3 11 0 11 s-5 -5 0 -11z" fill="#f2c66d"/></g>
+  ${GARLAND}
+</svg>`;
+function greeting() { const h = new Date().getHours(); return h >= 5 && h < 12 ? 'Доброго ранку' : h >= 12 && h < 18 ? 'Добрий день' : 'Добрий вечір'; }
+
 function vPick() {
   const n = daysToNY();
-  return `<div class="hero"><span class="count">🎄 До Нового року ${n} ${daysWord(n)}</span>
+  return `<div class="scene">${SCENE}</div>
+  <div class="hero"><p class="count">${greeting()}! До Нового року ${n} ${daysWord(n)}</p>
     <h1>Хто ти?</h1>
     <p class="pick-lead">Натисни на <b>своє</b> ім’я</p>
     <p class="pick-note">Кому дарувати, обереш пізніше</p></div>
-  <div class="grid">${people().map(p => `<button class="pick" data-a="pick" data-id="${esc(p.id)}"><span class="ava lg">${esc(p.e)}</span><b>${esc(p.name)}</b></button>`).join('')}</div>
+  <div class="grid">${people().map(p => `<button class="pick" data-a="pick" data-id="${esc(p.id)}">${ava(p)}<b>${esc(p.name)}</b></button>`).join('')}</div>
   <a class="footer-link" href="#admin">адмін</a>`;
 }
 
 function header() {
   const me = P(S.me);
-  return `<div class="top"><div class="who"><span class="ava">${esc(me.e)}</span><div><small>${g(me, 'Ти увійшов як', 'Ти увійшла як')}</small><b>${esc(me.name)}</b></div></div>
-  <button class="chipbtn" data-a="logout">Змінити ⟳</button></div>`;
+  return `${garland()}<div class="top"><div class="who">${ava(me)}<div><small>${g(me, 'Ти увійшов як', 'Ти увійшла як')}</small><b>${esc(me.name)}</b></div></div>
+  <button class="chipbtn" data-a="logout">Змінити</button></div>`;
 }
 
+const TAB_ICONS = {
+  family: '<circle cx="8" cy="8" r="3.2"/><circle cx="17" cy="9.5" r="2.5"/><path d="M2.5 20c.6-4 2.6-6 5.5-6s4.9 2 5.5 6M14.5 15c2.8-.6 6 .6 7 5"/>',
+  me: '<path d="M5 4h10l4 4v12H5zM9 10h6M9 14h6M9 18h3"/>',
+  claims: '<path d="M4 11h16v9H4zM3 7h18v4H3zM12 7v13M12 7c-1-3-5-4-5-1.5S10 7 12 7zM12 7c1-3 5-4 5-1.5S14 7 12 7z"/>'
+};
 function tabs() {
-  const t = [['family', '👨‍👩‍👧‍👦', 'Родина'], ['me', '📝', 'Моє'], ['claims', '🎁', 'Я дарую']];
-  return `<nav class="tabs"><div class="in">${t.map(([id, ic, l]) => `<button class="tab ${S.tab === id && S.view === 'home' ? 'on' : ''}" data-a="tab" data-t="${id}"><span>${ic}</span>${l}</button>`).join('')}</div></nav>`;
+  const t = [['family', 'Родина'], ['me', 'Моє'], ['claims', 'Я дарую']];
+  return `<nav class="tabs"><div class="in">${t.map(([id, l]) => `<button class="tab ${S.tab === id && S.view === 'home' ? 'on' : ''}" data-a="tab" data-t="${id}"><svg viewBox="0 0 24 24" aria-hidden="true">${TAB_ICONS[id]}</svg>${l}</button>`).join('')}</div></nav>`;
 }
 
 function vFamily() {
@@ -187,7 +223,7 @@ function vFamily() {
     const done = !!S.profiles[p.id]?.answers;
     const items = S.wishes.filter(w => w.owner === p.id);
     const mine = items.filter(w => w.claimedBy === S.me).length;
-    return `<div class="person" data-a="open" data-id="${esc(p.id)}"><span class="ava">${esc(p.e)}</span>
+    return `<div class="person" data-a="open" data-id="${esc(p.id)}">${ava(p)}
       <div class="grow"><b>${esc(p.name)}</b><div class="row wrap-row" style="gap:6px;margin-top:3px">
       ${done ? '<span class="tag ok">Анкета ✓</span>' : '<span class="tag no">Анкета ще чекає</span>'}
       <span class="tag gold">Ідей: ${items.length}</span>
@@ -223,7 +259,7 @@ function vPerson() {
   const own = S.wishes.filter(w => w.owner === p.id && !w.secret);
   const ideas = S.wishes.filter(w => w.owner === p.id && w.secret);
   return `<button class="back" data-a="tab" data-t="family">‹ Родина</button>
-  <div class="card"><div class="row"><span class="ava lg">${esc(p.e)}</span><div><h2>${esc(p.name)}</h2>
+  <div class="card"><div class="row">${ava(p, ' lg')}<div><h2>${esc(p.name)}</h2>
   <span class="tag ${done ? 'ok' : 'no'}">${done ? 'Анкету пройдено' : g(p, 'Ще не пройшов анкету', 'Ще не пройшла анкету')}</span></div></div>
   ${done ? `<div class="mt">${summaryBlock(p)}</div>` : `<p class="muted mt">Як тільки ${esc(p.name)} заповнить анкету, тут з’явиться опис смаків.</p>`}
   </div>
@@ -277,7 +313,7 @@ function vClaims() {
   return `<div class="card"><h2>Я дарую</h2><p class="muted">Твій таємний список покупок.</p>
   ${keys.length ? keys.map(id => {
     const p = P(id);
-    return `<div class="mt"><div class="row"><span class="ava">${esc(p.e)}</span><b>${esc(p.name)}</b></div>
+    return `<div class="mt"><div class="row">${ava(p)}<b>${esc(p.name)}</b></div>
     ${by[id].map(w => `<div class="wish mine"><b>${esc(w.title)}</b>${w.note ? `<div class="note">${esc(w.note)}</div>` : ''}
     <div class="act"><button class="btn ghost small" data-a="unclaim" data-id="${esc(w.id)}">Скасувати</button></div></div>`).join('')}</div>`;
   }).join('') : '<div class="empty mt">Ще нічого не застовблено.<br>Зазирни у вкладку «Родина».</div>'}
@@ -323,11 +359,11 @@ function vQuiz() {
   <div class="qstep">Питання ${i + 1} з ${n}</div>
   <div class="progress"><i style="width:${i / n * 100}%"></i></div>
   <div class="card"><h2>${esc(q.title)}</h2>${q.hint ? `<p class="muted">${esc(q.hint)}</p>` : ''}${q.optional ? '<p class="muted">Можна пропустити</p>' : ''}
-  ${body}
-  <div class="row" style="margin-top:20px">
+  ${body}</div>
+  <div class="actions">
     ${i > 0 ? '<button class="btn ghost" data-a="prev">Назад</button>' : ''}
     <button class="btn" data-a="next" ${!q.optional && !hasVal ? 'disabled' : ''}>${nextLabel(q, hasVal)}</button>
-  </div></div>`;
+  </div>`;
 }
 
 /* ───────────── Адмінка ───────────── */
@@ -342,19 +378,19 @@ function vAdmin() {
   if (!S.admDraft) S.admDraft = people().map(p => ({ ...p }));
   const ck = k => S.confirmKey === k;
   return `<button class="back" data-a="adminExit">‹ На головну</button>
-  <div class="card"><h2>Учасники</h2><p class="muted">Емодзі · ім'я · рід. Зміни застосуються після «Зберегти».</p>
+  <div class="card"><h2>Учасники</h2><p class="muted">Ім’я, рід та іконка. Зміни застосуються після «Зберегти».</p>
   ${S.admDraft.map((p, i) => `<div class="adm-row">
-    <input data-bind="adm" data-i="${i}" data-k="e" value="${esc(p.e)}" maxlength="4">
     <input data-bind="adm" data-i="${i}" data-k="name" value="${esc(p.name)}" maxlength="40">
     <select data-bind="adm" data-i="${i}" data-k="f"><option value="1" ${p.f ? 'selected' : ''}>Ж</option><option value="0" ${!p.f ? 'selected' : ''}>Ч</option></select>
-    <button class="x" data-a="admDel" data-i="${i}">✕</button></div>`).join('')}
+    <button class="x" data-a="admDel" data-i="${i}" aria-label="Видалити">✕</button>
+    <select class="avsel" data-bind="adm" data-i="${i}" data-k="e" aria-label="Іконка">${AVATAR_KEYS.includes(p.e) ? '' : `<option value="${esc(p.e)}" selected>${esc(p.e)}</option>`}${AVATAR_KEYS.map(k => `<option value="${k}" ${p.e === k ? 'selected' : ''}>${AVATAR_LABELS[k]}</option>`).join('')}</select></div>`).join('')}
   <div class="row mt"><button class="btn ghost" data-a="admAdd">＋ Додати</button><button class="btn green" data-a="admSave">Зберегти</button></div>
   </div>
 
   <div class="card"><h2>Анкети й описи</h2>
   ${people().map(p => {
     const pr = S.profiles[p.id];
-    return `<div class="adm-person"><div class="row"><span class="ava">${esc(p.e)}</span><b style="flex:1">${esc(p.name)}</b>
+    return `<div class="adm-person"><div class="row">${ava(p)}<b style="flex:1">${esc(p.name)}</b>
       <span class="tag ${pr?.answers ? 'ok' : 'no'}">${pr?.answers ? 'пройдено' : 'немає'}</span></div>
       ${pr?.answers ? (S.admEditSum === p.id
         ? `<div class="field"><textarea id="admSum" style="min-height:160px">${esc(pr.summary || templateSummary(p, pr.answers))}</textarea></div>
@@ -406,6 +442,7 @@ function render() {
   const act = document.activeElement;
   const actId = act && app.contains(act) && act.id ? act.id : null;
   let sel = null; try { sel = actId ? [act.selectionStart, act.selectionEnd] : null; } catch {}
+  app.dataset.view = !S.error && S.view === 'quiz' && S.quiz && S.me && !isAdminRoute() ? 'quiz' : '';
   app.innerHTML = view();
   for (const [id, v] of Object.entries(saved)) {
     if (S.clear.includes(id)) continue;
@@ -436,7 +473,7 @@ async function onAction(el) {
       const pin = val('setupPin');
       if (!names.length) return toast('Додай хоча б одне ім’я');
       if (pin.length < 4) return toast('PIN має бути від 4 символів');
-      const list = names.map((n, i) => ({ id: 'p_' + uid(), name: n.slice(0, 40), f: guessFemale(n) ? 1 : 0, e: AVATARS[i % AVATARS.length] }));
+      const list = names.map((n, i) => ({ id: 'p_' + uid(), name: n.slice(0, 40), f: guessFemale(n) ? 1 : 0, e: AVATAR_KEYS[i % AVATAR_KEYS.length] }));
       try { await setDoc(doc(db, 'meta', 'settings'), { people: list, adminPinHash: await sha256(pin) }); toast('Готово! 🎉'); }
       catch (e) { fail(e); }
       return;
@@ -536,7 +573,7 @@ async function onAction(el) {
       else return toast('Невірний PIN');
       break;
     case 'adminLogout': S.admin = false; store.sset('podarunky.admin', '0'); history.replaceState(null, '', location.pathname); break;
-    case 'admAdd': S.admDraft.push({ id: 'p_' + uid(), name: '', f: 0, e: AVATARS[S.admDraft.length % AVATARS.length] }); break;
+    case 'admAdd': S.admDraft.push({ id: 'p_' + uid(), name: '', f: 0, e: AVATAR_KEYS[S.admDraft.length % AVATAR_KEYS.length] }); break;
     case 'admDel': S.admDraft.splice(+el.dataset.i, 1); break;
     case 'admSave': {
       const list = S.admDraft.map(p => ({ ...p, name: p.name.trim().slice(0, 40), e: (p.e || '🎁').trim() })).filter(p => p.name);
