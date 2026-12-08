@@ -107,3 +107,12 @@ label.lbl{display:block;font-size:13px;font-weight:600;color:var(--muted);margin
 .x{border:0;background:#f1efe9;border-radius:10px;height:40px;cursor:pointer;font-size:16px}
 .adm-person{border-top:1px solid var(--line);padding-top:12px;margin-top:12px}
 .footer-link{display:block;text-align:center;color:rgba(255,255,255,.35);font-size:12px;margin-top:22px;text-decoration:none}
+
+/* перший екран: наголос на «обери себе» */
+.hero h1{font-size:46px}
+.pick-lead{font-size:22px;font-weight:700;opacity:1 !important;margin-top:2px}
+.pick-lead b{color:var(--gold);border-bottom:3px solid var(--gold);padding-bottom:1px}
+.pick-note{font-size:14px;margin-top:10px}
+/* кроки анкети */
+.qstepname{color:var(--cream);font-size:15px;margin-bottom:4px}
+.qstepname b{color:var(--gold)}

@@ -4,8 +4,8 @@ import {
   getFirestore, doc, collection, onSnapshot, setDoc, addDoc, updateDoc, deleteDoc,
   runTransaction, serverTimestamp, deleteField
 } from 'https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore.js';
-import { firebaseConfig, GEMINI_MODELS, GEMINI_TIMEOUT_MS } from './firebase-config.js?v=4';
-import { QUESTIONS, COLORS, AVATARS } from './questions.js?v=4';
+import { firebaseConfig, GEMINI_MODELS, GEMINI_TIMEOUT_MS } from './firebase-config.js?v=5';
+import { QUESTIONS, STEPS, COLORS, AVATARS } from './questions.js?v=5';
 
 const LOG = '[podarunky]';
 const fbApp = initializeApp(firebaseConfig);
@@ -76,13 +76,15 @@ function templateSummary(p, a) {
   if (L('colors')) st.push(`улюблені кольори — ${L('colors')}`);
   if (st.length) s.push(cap(st.join(', ')) + '.');
   if (a.now) s.push(`Зараз у фокусі: «${a.now}».`);
-  if (a.collect) s.push(`Збирає або потребує: «${a.collect}».`);
+  if (a.media) s.push(`Улюблене з фільмів, книг, музики чи ігор: «${a.media}».`);
+  if (a.renew) s.push(`Вдома час оновити: «${a.renew}».`);
+  if (a.collect) s.push(`Збирає: «${a.collect}».`);
   if (a.dream) s.push(`Подарунок мрії: «${a.dream}».`);
   return s.join('\n');
 }
 
 function aiPrompt(p, a) {
-  const lines = QUESTIONS.filter(q => !['sizes', 'no'].includes(q.id)).map(q => {
+  const lines = QUESTIONS.filter(q => !['sizes', 'no', 'allergy', 'wishes'].includes(q.id)).map(q => {
     const val = q.type === 'text' ? String(a[q.id] || '').trim() : picked(a, q.id).join(', ');
     return val ? `- ${q.title} → ${val}` : null;
   }).filter(Boolean).join('\n');
@@ -137,7 +139,8 @@ function summaryBlock(p) {
   if (S.generating[p.id]) html += `<div class="ai"><span class="spin"></span>Gemini пише опис…</div>`;
   else html += `<div class="summary">${esc(pr.summary || templateSummary(p, a))}</div>`;
   if (a.sizes) html += `<p class="muted mt">📏 Розміри: ${esc(a.sizes)}</p>`;
-  if (a.no) html += `<div class="warn">🚫 Не дарувати: ${esc(a.no)}</div>`;
+  if (picked(a, 'no').length) html += `<div class="warn">🚫 Не дарувати: ${esc(picked(a, 'no').join(', '))}</div>`;
+  if (a.allergy) html += `<div class="warn"><b>⚠️ Алергії та обмеження:</b> ${esc(a.allergy)}</div>`;
   return html;
 }
 
@@ -159,7 +162,9 @@ function vSetup() {
 function vPick() {
   const n = daysToNY();
   return `<div class="hero"><span class="count">🎄 До Нового року ${n} ${daysWord(n)}</span>
-    <h1>Подарунки<br>без вгадувань</h1><p>Обери себе зі списку</p></div>
+    <h1>Хто ти?</h1>
+    <p class="pick-lead">Натисни на <b>своє</b> ім’я</p>
+    <p class="pick-note">Кому дарувати, обереш пізніше</p></div>
   <div class="grid">${people().map(p => `<button class="pick" data-a="pick" data-id="${esc(p.id)}"><span class="ava lg">${esc(p.e)}</span><b>${esc(p.name)}</b></button>`).join('')}</div>
   <a class="footer-link" href="#admin">адмін</a>`;
 }
@@ -240,7 +245,7 @@ function vMe() {
   const mine = S.wishes.filter(w => w.owner === me.id && !w.secret);
   let top;
   if (!pr?.answers) {
-    top = `<h2>Розкажи про себе 🎅</h2><p class="muted">${QUESTIONS.length} коротких питань — і родина знатиме, що тебе порадує. Займе 3 хвилини.</p>
+    top = `<h2>Розкажи про себе 🎅</h2><p class="muted">${STEPS.length} короткі кроки — і родина знатиме, що тебе порадує. Займе хвилин п’ять.</p>
       <button class="btn mt" data-a="quiz">Почати анкету</button>`;
   } else if (S.editSummary) {
     top = `<h2>Редагування опису</h2>
@@ -279,8 +284,20 @@ function vClaims() {
   </div>`;
 }
 
+function quizHasVal(q, d) {
+  if (q.type === 'wishes') return true;
+  return q.type === 'text' ? !!String(d[q.id] || '').trim() : picked(d, q.id).length > 0;
+}
+function nextLabel(q, has) { return S.quiz.step === QUESTIONS.length - 1 ? 'Готово 🎉' : (!has && q.optional ? 'Пропустити' : 'Далі'); }
+function syncNext() {
+  const btn = document.querySelector('[data-a="next"]'); if (!btn || !S.quiz) return;
+  const q = QUESTIONS[S.quiz.step], has = quizHasVal(q, S.quiz.draft);
+  btn.disabled = !q.optional && !has; btn.textContent = nextLabel(q, has);
+}
+
 function vQuiz() {
   const q = QUESTIONS[S.quiz.step], d = S.quiz.draft, n = QUESTIONS.length, i = S.quiz.step;
+  const withOptions = ['multi', 'single', 'colors'].includes(q.type);
   let body = '';
   if (q.type === 'multi' || q.type === 'single') {
     const sel = q.type === 'multi' ? (d[q.id] || []) : [d[q.id]];
@@ -288,21 +305,28 @@ function vQuiz() {
   } else if (q.type === 'colors') {
     const sel = d.colors || [];
     body = `<div class="chips">${COLORS.map(([nm, c]) => `<button class="chip swatch ${sel.includes(nm) ? 'on' : ''}" data-a="opt" data-v="${esc(nm)}"><i style="background:${c}"></i>${esc(nm)}</button>`).join('')}</div>`;
+  } else if (q.type === 'wishes') {
+    const mine = S.wishes.filter(w => w.owner === S.me && !w.secret);
+    body = `${mine.map(w => wishItem(w, true)).join('')}
+    <div class="field"><input id="wTitle" placeholder="Що хочеш отримати?" maxlength="120"></div>
+    <div class="field"><input id="wLink" placeholder="Посилання (необов’язково)" maxlength="400" inputmode="url"></div>
+    <div class="field"><input id="wNote" placeholder="Колір, розмір, примітка" maxlength="200"></div>
+    <button class="btn green mt" data-a="addWish">＋ Додати бажання</button>`;
   } else {
     body = `<div class="field"><textarea id="qText" data-bind="quiz" maxlength="300" placeholder="${esc(q.placeholder || '')}">${esc(d[q.id] || '')}</textarea></div>`;
   }
-  if (q.type !== 'text') body += `<label class="lbl" for="qOwn">Власна відповідь</label>
+  if (withOptions) body += `<label class="lbl" for="qOwn">Власна відповідь</label>
     <input id="qOwn" data-bind="quizOwn" maxlength="120" placeholder="Напиши свій варіант" value="${esc(d[q.id + 'Own'] || '')}">`;
-  const hasVal = q.type === 'text' ? !!String(d[q.id] || '').trim() : picked(d, q.id).length > 0;
-  const needs = !q.optional && q.type !== 'text';
+  const hasVal = quizHasVal(q, d);
   return `<button class="back" data-a="quizExit">✕ Вийти</button>
+  <div class="qstepname"><b>Крок ${q.step + 1} з ${STEPS.length}.</b> ${esc(STEPS[q.step]?.title || '')}</div>
   <div class="qstep">Питання ${i + 1} з ${n}</div>
   <div class="progress"><i style="width:${i / n * 100}%"></i></div>
   <div class="card"><h2>${esc(q.title)}</h2>${q.hint ? `<p class="muted">${esc(q.hint)}</p>` : ''}${q.optional ? '<p class="muted">Можна пропустити</p>' : ''}
   ${body}
   <div class="row" style="margin-top:20px">
     ${i > 0 ? '<button class="btn ghost" data-a="prev">Назад</button>' : ''}
-    <button class="btn" data-a="next" ${needs && !hasVal ? 'disabled' : ''}>${i === n - 1 ? 'Готово 🎉' : (!hasVal && q.optional ? 'Пропустити' : 'Далі')}</button>
+    <button class="btn" data-a="next" ${!q.optional && !hasVal ? 'disabled' : ''}>${nextLabel(q, hasVal)}</button>
   </div></div>`;
 }
 
@@ -480,6 +504,10 @@ async function onAction(el) {
     }
     case 'prev': S.quiz.step--; break;
     case 'next':
+      if (QUESTIONS[S.quiz.step].type === 'wishes' && val('wTitle')) {
+        try { await addDoc(collection(db, 'wishes'), { owner: S.me, addedBy: S.me, secret: false, title: val('wTitle').slice(0, 120), link: val('wLink').slice(0, 400), note: val('wNote').slice(0, 200), claimedBy: null, createdAt: serverTimestamp() }); S.clear = ['wTitle', 'wLink', 'wNote']; }
+        catch (e) { fail(e); }
+      }
       if (S.quiz.step < QUESTIONS.length - 1) { S.quiz.step++; window.scrollTo(0, 0); break; }
       {
         const answers = S.quiz.draft, me = S.me;
@@ -553,12 +581,9 @@ document.addEventListener('click', e => {
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.dataset.bind === 'quiz' && S.quiz) {
-    S.quiz.draft[QUESTIONS[S.quiz.step].id] = t.value;
+    S.quiz.draft[QUESTIONS[S.quiz.step].id] = t.value; syncNext();
   } else if (t.dataset.bind === 'quizOwn' && S.quiz) {
-    const q = QUESTIONS[S.quiz.step];
-    S.quiz.draft[q.id + 'Own'] = t.value;
-    const btn = document.querySelector('[data-a="next"]');
-    if (btn && !q.optional) btn.disabled = picked(S.quiz.draft, q.id).length === 0;
+    S.quiz.draft[QUESTIONS[S.quiz.step].id + 'Own'] = t.value; syncNext();
   } else if (t.dataset.bind === 'adm' && S.admDraft) {
     const row = S.admDraft[+t.dataset.i]; if (!row) return;
     row[t.dataset.k] = t.dataset.k === 'f' ? +t.value : t.value;
