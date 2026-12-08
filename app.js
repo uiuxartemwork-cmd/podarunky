@@ -4,9 +4,9 @@ import {
   getFirestore, doc, collection, onSnapshot, setDoc, addDoc, updateDoc, deleteDoc,
   runTransaction, serverTimestamp, deleteField
 } from 'https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore.js';
-import { firebaseConfig, GEMINI_MODELS, GEMINI_TIMEOUT_MS } from './firebase-config.js?v=12';
-import { QUESTIONS, STEPS, COLORS } from './questions.js?v=12';
-import { avatar, AVATAR_KEYS, AVATAR_LABELS } from './avatars.js?v=12';
+import { firebaseConfig, GEMINI_MODELS, GEMINI_TIMEOUT_MS } from './firebase-config.js?v=13';
+import { QUESTIONS, STEPS, COLORS } from './questions.js?v=13';
+import { avatar, AVATAR_KEYS, AVATAR_LABELS } from './avatars.js?v=13';
 
 const LOG = '[podarunky]';
 const fbApp = initializeApp(firebaseConfig);
@@ -537,7 +537,12 @@ async function onAction(el) {
       break;
     }
 
-    case 'quiz': S.view = 'quiz'; S.quiz = { step: 0, draft: JSON.parse(JSON.stringify(S.profiles[S.me]?.answers || {})) }; window.scrollTo(0, 0); break;
+    case 'quiz': {
+      const draft = JSON.parse(JSON.stringify(S.profiles[S.me]?.answers || {}));
+      // якщо питання стало «кілька варіантів», стара відповідь-рядок перетворюється на список
+      QUESTIONS.forEach(q => { if (q.type === 'multi' && typeof draft[q.id] === 'string') draft[q.id] = draft[q.id] ? [draft[q.id]] : []; });
+      S.view = 'quiz'; S.quiz = { step: 0, draft }; window.scrollTo(0, 0); break;
+    }
     case 'quizExit': S.view = 'home'; S.tab = 'me'; S.quiz = null; break;
     case 'opt': {
       const q = QUESTIONS[S.quiz.step], d = S.quiz.draft, v = el.dataset.v;
