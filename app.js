@@ -4,10 +4,10 @@ import {
   getFirestore, doc, collection, onSnapshot, setDoc, addDoc, updateDoc, deleteDoc,
   runTransaction, serverTimestamp, deleteField
 } from 'https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore.js';
-import { firebaseConfig, GEMINI_MODELS, GEMINI_TIMEOUT_MS } from './firebase-config.js?v=14';
-import { QUESTIONS, STEPS, COLORS } from './questions.js?v=14';
-import { avatar, AVATAR_KEYS, AVATAR_LABELS } from './avatars.js?v=14';
-import { buildPrompt } from './prompt.js?v=14';
+import { firebaseConfig, GEMINI_MODELS, GEMINI_TIMEOUT_MS } from './firebase-config.js?v=15';
+import { QUESTIONS, STEPS, COLORS } from './questions.js?v=15';
+import { avatar, AVATAR_KEYS, AVATAR_LABELS } from './avatars.js?v=15';
+import { buildPrompt } from './prompt.js?v=15';
 
 const LOG = '[podarunky]';
 const fbApp = initializeApp(firebaseConfig);
@@ -126,7 +126,7 @@ function summaryBlock(p) {
   const pr = S.profiles[p.id], a = pr?.answers;
   if (!a) return '';
   let html = '';
-  if (S.generating[p.id]) html += `<div class="ai"><span class="spin"></span>Gemini пише опис…</div>`;
+  if (S.generating[p.id]) html += `<div class="ai"><span class="spin"></span>Gemini пише опис, це може зайняти до хвилини…</div>`;
   else html += `<div class="summary">${esc(pr.summary || templateSummary(p, a))}</div>`;
   if (a.sizes) html += `<p class="muted mt">📏 Розміри: ${esc(a.sizes)}</p>`;
   if (picked(a, 'no').length) html += `<div class="warn">🚫 Не дарувати: ${esc(picked(a, 'no').join(', '))}</div>`;
