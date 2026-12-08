@@ -4,9 +4,9 @@ import {
   getFirestore, doc, collection, onSnapshot, setDoc, addDoc, updateDoc, deleteDoc,
   runTransaction, serverTimestamp, deleteField
 } from 'https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore.js';
-import { firebaseConfig, GEMINI_MODELS, GEMINI_TIMEOUT_MS } from './firebase-config.js?v=10';
-import { QUESTIONS, STEPS, COLORS } from './questions.js?v=10';
-import { avatar, AVATAR_KEYS, AVATAR_LABELS } from './avatars.js?v=10';
+import { firebaseConfig, GEMINI_MODELS, GEMINI_TIMEOUT_MS } from './firebase-config.js?v=11';
+import { QUESTIONS, STEPS, COLORS } from './questions.js?v=11';
+import { avatar, AVATAR_KEYS, AVATAR_LABELS } from './avatars.js?v=11';
 
 const LOG = '[podarunky]';
 const fbApp = initializeApp(firebaseConfig);
