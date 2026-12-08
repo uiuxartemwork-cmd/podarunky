@@ -4,10 +4,10 @@ import {
   getFirestore, doc, collection, onSnapshot, setDoc, addDoc, updateDoc, deleteDoc,
   runTransaction, serverTimestamp, deleteField
 } from 'https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore.js';
-import { firebaseConfig, GEMINI_MODELS, GEMINI_TIMEOUT_MS } from './firebase-config.js?v=17';
-import { QUESTIONS, STEPS, COLORS } from './questions.js?v=17';
-import { avatar, AVATAR_KEYS, AVATAR_LABELS } from './avatars.js?v=17';
-import { buildPrompt } from './prompt.js?v=17';
+import { firebaseConfig, GEMINI_MODELS, GEMINI_TIMEOUT_MS } from './firebase-config.js?v=18';
+import { QUESTIONS, STEPS, COLORS } from './questions.js?v=18';
+import { avatar, AVATAR_KEYS, AVATAR_LABELS } from './avatars.js?v=18';
+import { buildPrompt } from './prompt.js?v=18';
 
 const LOG = '[podarunky]';
 const fbApp = initializeApp(firebaseConfig);
@@ -30,7 +30,7 @@ const S = {
   me: store.get('podarunky.me'),
   view: 'home', tab: 'family', personId: null,
   quiz: null, ideaOpen: false, editSummary: false,
-  generating: {}, confirmKey: null, clear: [],
+  generating: {}, confirmKey: null, clear: [], hints: new Set(),
   admin: store.sget('podarunky.admin') === '1', admDraft: null, admEditSum: null
 };
 
@@ -46,6 +46,32 @@ const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 const g = (p, m, f) => (p && p.f ? f : m);
 const uid = () => Math.random().toString(36).slice(2, 10);
 const guessFemale = name => /[ая]$/i.test(name.trim());
+// Підказки до полів (текст, що відкривається по кнопці «?»)
+const HELP = {
+  wTitle: 'Коротко назви річ, яку хочеш отримати. Наприклад: «теплий плед», «книга “Сильмариліон”», «навушники».',
+  wLink: 'Якщо бачив цю річ в інтернет-магазині: відкрий її сторінку, скопіюй адресу з рядка вгорі браузера й встав сюди. Можна пропустити.',
+  wNote: 'Усе, що допоможе не помилитися: колір, розмір, модель, де продається.',
+  iTitle: 'Напиши, що ти подаруєш цій людині. Ідею бачать усі, крім неї самої, і вона одразу закріпиться за тобою.',
+  iNote: 'Деталі для себе й родини: колір, розмір, де продається.',
+  qOwn: 'Немає потрібного варіанта? Напиши своє. Кілька речей можна через кому.',
+  sumEdit: 'Це текст про тебе, який бачить родина. Виправ або допиши що завгодно й натисни «Зберегти».'
+};
+function hintBtn(id) {
+  const open = S.hints.has(id);
+  return `<button type="button" class="hint-btn ${open ? 'on' : ''}" data-a="hint" data-id="${id}" aria-expanded="${open}" aria-label="Підказка">?</button>`;
+}
+const hintText = (id, text) => S.hints.has(id) ? `<p class="hint-text">${esc(text)}</p>` : '';
+// Підпис над полем + кнопка «?» з підказкою
+function fieldLabel(forId, text, help, optional) {
+  return `<div class="flabel-row"><label class="flabel" for="${forId}">${esc(text)}${optional ? ' <span class="opt">(необов’язково)</span>' : ''}</label>${help ? hintBtn(forId) : ''}</div>${help ? hintText(forId, help) : ''}`;
+}
+function wishForm() {
+  return `<div class="field">${fieldLabel('wTitle', 'Що хочеш отримати', HELP.wTitle)}<input id="wTitle" placeholder="Наприклад, теплий плед" maxlength="120"></div>
+  <div class="field">${fieldLabel('wLink', 'Посилання на товар', HELP.wLink, true)}<input id="wLink" placeholder="https://…" maxlength="400" inputmode="url"></div>
+  <div class="field">${fieldLabel('wNote', 'Примітка', HELP.wNote, true)}<input id="wNote" placeholder="Колір, розмір, модель" maxlength="200"></div>
+  <button class="btn green mt" data-a="addWish">＋ Додати бажання</button>`;
+}
+
 const ava = (p, cls = '') => `<span class="ava${cls}">${avatar(p.e) || esc(p.e)}</span>`;
 // «Власна відповідь» зберігається поруч із питанням: <id>Own
 const ownOf = (a, id) => String(a[id + 'Own'] || '').trim();
@@ -268,8 +294,8 @@ function vPerson() {
   <div class="card"><h3>💡 Ідеї від родини</h3>
   <p class="hush">🤫 ${esc(p.name)} цього блоку не бачить</p>
   ${ideas.map(w => wishItem(w, false)).join('')}
-  ${S.ideaOpen ? `<div class="field"><input id="iTitle" placeholder="Що подарувати?" maxlength="120"></div>
-    <div class="field"><input id="iNote" placeholder="Примітка (необов’язково)" maxlength="200"></div>
+  ${S.ideaOpen ? `<div class="field">${fieldLabel('iTitle', 'Що подаруєш', HELP.iTitle)}<input id="iTitle" placeholder="Наприклад, шарф" maxlength="120"></div>
+    <div class="field">${fieldLabel('iNote', 'Примітка', HELP.iNote, true)}<input id="iNote" placeholder="Колір, розмір" maxlength="200"></div>
     <div class="row mt"><button class="btn ghost" data-a="ideaToggle">Скасувати</button><button class="btn" data-a="addIdea">Додати й застовбити</button></div>`
     : `<button class="btn ghost mt" data-a="ideaToggle">＋ Додати свою ідею</button>`}
   </div>`;
@@ -284,7 +310,7 @@ function vMe() {
       <button class="btn mt" data-a="quiz">Почати анкету</button>`;
   } else if (S.editSummary) {
     top = `<h2>Редагування опису</h2>
-      <div class="field"><textarea id="sumEdit" style="min-height:180px" maxlength="2000">${esc(pr.summary || templateSummary(me, pr.answers))}</textarea></div>
+      <div class="field">${fieldLabel('sumEdit', 'Текст опису', HELP.sumEdit)}<textarea id="sumEdit" style="min-height:180px" maxlength="2000">${esc(pr.summary || templateSummary(me, pr.answers))}</textarea></div>
       <div class="row mt"><button class="btn ghost" data-a="sumCancel">Скасувати</button><button class="btn green" data-a="sumSave">Зберегти</button></div>`;
   } else {
     top = `<h2>Твій профіль смаків</h2><p class="muted">Так тебе бачить родина.</p><div class="mt">${summaryBlock(me)}</div>
@@ -298,10 +324,7 @@ function vMe() {
   <div class="card"><h3>📜 Мій список бажань</h3>
   <p class="hush">🤫 Ти не бачиш, хто що застовбив — хай буде сюрприз</p>
   ${mine.map(w => wishItem(w, true)).join('')}
-  <div class="field"><input id="wTitle" placeholder="Що хочеш отримати?" maxlength="120"></div>
-  <div class="field"><input id="wLink" placeholder="Посилання (необов’язково)" maxlength="400" inputmode="url"></div>
-  <div class="field"><input id="wNote" placeholder="Колір, розмір, примітка" maxlength="200"></div>
-  <button class="btn green mt" data-a="addWish">＋ Додати бажання</button>
+  ${wishForm()}
   </div>`;
 }
 
@@ -309,7 +332,7 @@ function vClaims() {
   const mine = S.wishes.filter(w => w.claimedBy === S.me && P(w.owner));
   const by = {}; mine.forEach(w => (by[w.owner] = by[w.owner] || []).push(w));
   const keys = Object.keys(by);
-  return `<div class="card"><h2>Я дарую</h2><p class="muted">Твій таємний список покупок.</p>
+  return `<div class="card"><h2>Я дарую</h2><p class="muted">Тут усі подарунки, які ти ${g(P(S.me), 'застовбив', 'застовбила')}. Людина цього не бачить.</p>
   ${keys.length ? keys.map(id => {
     const p = P(id);
     return `<div class="mt"><div class="row">${ava(p)}<b>${esc(p.name)}</b></div>
@@ -343,21 +366,18 @@ function vQuiz() {
   } else if (q.type === 'wishes') {
     const mine = S.wishes.filter(w => w.owner === S.me && !w.secret);
     body = `${mine.map(w => wishItem(w, true)).join('')}
-    <div class="field"><input id="wTitle" placeholder="Що хочеш отримати?" maxlength="120"></div>
-    <div class="field"><input id="wLink" placeholder="Посилання (необов’язково)" maxlength="400" inputmode="url"></div>
-    <div class="field"><input id="wNote" placeholder="Колір, розмір, примітка" maxlength="200"></div>
-    <button class="btn green mt" data-a="addWish">＋ Додати бажання</button>`;
+    ${wishForm()}`;
   } else {
-    body = `<div class="field"><textarea id="qText" data-bind="quiz" maxlength="300" placeholder="${esc(q.placeholder || '')}">${esc(d[q.id] || '')}</textarea></div>`;
+    body = `<div class="field"><textarea id="qText" data-bind="quiz" aria-labelledby="qTitle" maxlength="300" placeholder="${esc(q.placeholder || '')}">${esc(d[q.id] || '')}</textarea></div>`;
   }
-  if (withOptions) body += `<label class="lbl" for="qOwn">Власна відповідь</label>
+  if (withOptions) body += `<div class="divider"></div>${fieldLabel('qOwn', 'Власна відповідь', HELP.qOwn, true)}
     <input id="qOwn" data-bind="quizOwn" maxlength="120" placeholder="Напиши свій варіант" value="${esc(d[q.id + 'Own'] || '')}">`;
   const hasVal = quizHasVal(q, d);
   return `<button class="back" data-a="quizExit">✕ Вийти</button>
   <div class="qstepname"><b>Крок ${q.step + 1} з ${STEPS.length}.</b> ${esc(STEPS[q.step]?.title || '')}</div>
   <div class="qstep">Питання ${i + 1} з ${n}</div>
   <div class="progress"><i style="width:${i / n * 100}%"></i></div>
-  <div class="card"><h2>${esc(q.title)}</h2>${q.hint ? `<p class="muted">${esc(q.hint)}</p>` : ''}${q.optional ? '<p class="muted">Можна пропустити</p>' : ''}
+  <div class="card"><div class="qhead"><h2 id="qTitle">${esc(q.title)}</h2>${q.help ? hintBtn('q_' + q.id) : ''}</div>${q.help ? hintText('q_' + q.id, q.help) : ''}${q.hint ? `<p class="muted">${esc(q.hint)}</p>` : ''}${q.optional ? '<p class="muted">Можна пропустити</p>' : ''}
   ${body}</div>
   <div class="actions">
     ${i > 0 ? '<button class="btn ghost" data-a="prev">Назад</button>' : ''}
@@ -369,7 +389,7 @@ function vQuiz() {
 function vAdminLogin() {
   return `<button class="back" data-a="adminExit">‹ На головну</button>
   <div class="card"><h2>Адмінка</h2><p class="muted">Введи PIN.</p>
-  <div class="field"><input id="admPin" type="password" inputmode="numeric" maxlength="12" placeholder="PIN"></div>
+  <div class="field"><label class="flabel" for="admPin">PIN</label><input id="admPin" type="password" inputmode="numeric" maxlength="12" placeholder="PIN"></div>
   <button class="btn mt" data-a="adminLogin">Увійти</button></div>`;
 }
 
@@ -378,6 +398,7 @@ function vAdmin() {
   const ck = k => S.confirmKey === k;
   return `<button class="back" data-a="adminExit">‹ На головну</button>
   <div class="card"><h2>Учасники</h2><p class="muted">Ім’я, рід та іконка. Зміни застосуються після «Зберегти».</p>
+  <div class="adm-head"><span>Ім’я</span><span>Рід</span><span></span></div>
   ${S.admDraft.map((p, i) => `<div class="adm-row">
     <input data-bind="adm" data-i="${i}" data-k="name" value="${esc(p.name)}" maxlength="40">
     <select data-bind="adm" data-i="${i}" data-k="f"><option value="1" ${p.f ? 'selected' : ''}>Ж</option><option value="0" ${!p.f ? 'selected' : ''}>Ч</option></select>
@@ -415,7 +436,7 @@ function vAdmin() {
   </div>
 
   <div class="card"><h2>PIN</h2>
-  <div class="field"><input id="admNewPin" inputmode="numeric" maxlength="12" placeholder="Новий PIN"></div>
+  <div class="field"><label class="flabel" for="admNewPin">Новий PIN</label><input id="admNewPin" inputmode="numeric" maxlength="12" placeholder="Новий PIN"></div>
   <button class="btn ghost mt" data-a="admPinSave">Змінити PIN</button>
   <button class="btn mt" data-a="adminLogout">Вийти з адмінки</button></div>`;
 }
@@ -516,6 +537,7 @@ async function onAction(el) {
       break;
     }
     case 'ideaToggle': S.ideaOpen = !S.ideaOpen; break;
+    case 'hint': S.hints.has(id) ? S.hints.delete(id) : S.hints.add(id); break;
     case 'addIdea': {
       const t = val('iTitle'); if (!t) return toast('Напиши ідею');
       try {
