@@ -4,9 +4,10 @@ import {
   getFirestore, doc, collection, onSnapshot, setDoc, addDoc, updateDoc, deleteDoc,
   runTransaction, serverTimestamp, deleteField
 } from 'https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore.js';
-import { firebaseConfig, GEMINI_MODELS, GEMINI_TIMEOUT_MS } from './firebase-config.js?v=13';
-import { QUESTIONS, STEPS, COLORS } from './questions.js?v=13';
-import { avatar, AVATAR_KEYS, AVATAR_LABELS } from './avatars.js?v=13';
+import { firebaseConfig, GEMINI_MODELS, GEMINI_TIMEOUT_MS } from './firebase-config.js?v=14';
+import { QUESTIONS, STEPS, COLORS } from './questions.js?v=14';
+import { avatar, AVATAR_KEYS, AVATAR_LABELS } from './avatars.js?v=14';
+import { buildPrompt } from './prompt.js?v=14';
 
 const LOG = '[podarunky]';
 const fbApp = initializeApp(firebaseConfig);
@@ -85,20 +86,7 @@ function templateSummary(p, a) {
   return s.join('\n');
 }
 
-function aiPrompt(p, a) {
-  const lines = QUESTIONS.filter(q => !['sizes', 'no', 'allergy', 'wishes'].includes(q.id)).map(q => {
-    const val = q.type === 'text' ? String(a[q.id] || '').trim() : picked(a, q.id).join(', ');
-    return val ? `- ${q.title} → ${val}` : null;
-  }).filter(Boolean).join('\n');
-  return `Ти допомагаєш родині обрати новорічні подарунки. Нижче відповіді, які ${p.name} (${p.f ? 'жінка' : 'чоловік'}) дав${p.f ? 'ла' : ''} в анкеті смаків.
-
-Напиши теплий, живий опис цієї людини українською мовою: 4–6 речень від третьої особи, звертаючись до неї на ім'я. Без списків, заголовків, markdown та емодзі.
-Спирайся лише на відповіді й нічого не вигадуй. Не згадуй розміри та те, чого не варто дарувати, — їх показано окремо.
-Останнім реченням підкажи 2–3 конкретні напрямки подарунків, що випливають із відповідей.
-
-Відповіді:
-${lines}`;
-}
+function aiPrompt(p, a) { return buildPrompt(p, a, QUESTIONS); }
 
 let aiModule = null;
 async function aiText(prompt) {
@@ -108,7 +96,7 @@ async function aiText(prompt) {
     const ai = getAI(fbApp, { backend: new GoogleAIBackend() });
     for (const m of GEMINI_MODELS) {
       try {
-        const model = getGenerativeModel(ai, { model: m });
+        const model = getGenerativeModel(ai, { model: m, generationConfig: { temperature: 0.5 } });
         const r = await Promise.race([
           model.generateContent(prompt),
           new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), GEMINI_TIMEOUT_MS))
