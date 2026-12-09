@@ -4,10 +4,10 @@ import {
   getFirestore, doc, collection, onSnapshot, setDoc, addDoc, updateDoc, deleteDoc,
   runTransaction, serverTimestamp, deleteField
 } from 'https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore.js';
-import { firebaseConfig, GEMINI_MODELS, GEMINI_TIMEOUT_MS } from './firebase-config.js?v=18';
-import { QUESTIONS, STEPS, COLORS } from './questions.js?v=18';
-import { avatar, AVATAR_KEYS, AVATAR_LABELS } from './avatars.js?v=18';
-import { buildPrompt } from './prompt.js?v=18';
+import { firebaseConfig, GEMINI_MODELS, GEMINI_TIMEOUT_MS } from './firebase-config.js?v=19';
+import { QUESTIONS, STEPS, COLORS } from './questions.js?v=19';
+import { avatar, AVATAR_KEYS, AVATAR_LABELS } from './avatars.js?v=19';
+import { buildPrompt } from './prompt.js?v=19';
 
 const LOG = '[podarunky]';
 const fbApp = initializeApp(firebaseConfig);
@@ -51,7 +51,7 @@ const HELP = {
   wTitle: 'Коротко назви річ, яку хочеш отримати. Наприклад: «теплий плед», «книга “Сильмариліон”», «навушники».',
   wLink: 'Якщо бачив цю річ в інтернет-магазині: відкрий її сторінку, скопіюй адресу з рядка вгорі браузера й встав сюди. Можна пропустити.',
   wNote: 'Усе, що допоможе не помилитися: колір, розмір, модель, де продається.',
-  iTitle: 'Напиши, що ти подаруєш цій людині. Ідею бачать усі, крім неї самої, і вона одразу закріпиться за тобою.',
+  iTitle: 'Напиши, що ти подаруєш цій людині. Ідею бачать усі, крім неї самої. Можна вставити й посилання на товар. Після додавання її зможе застовбити будь-хто, і ти теж.',
   iNote: 'Деталі для себе й родини: колір, розмір, де продається.',
   qOwn: 'Немає потрібного варіанта? Напиши своє. Кілька речей можна через кому.',
   sumEdit: 'Це текст про тебе, який бачить родина. Виправ або допиши що завгодно й натисни «Зберегти».'
@@ -66,9 +66,9 @@ function fieldLabel(forId, text, help, optional) {
   return `<div class="flabel-row"><label class="flabel" for="${forId}">${esc(text)}${optional ? ' <span class="opt">(необов’язково)</span>' : ''}</label>${help ? hintBtn(forId) : ''}</div>${help ? hintText(forId, help) : ''}`;
 }
 function wishForm() {
-  return `<div class="field">${fieldLabel('wTitle', 'Що хочеш отримати', HELP.wTitle)}<input id="wTitle" placeholder="Наприклад, теплий плед" maxlength="120"></div>
+  return `<div class="field">${fieldLabel('wTitle', 'Що хочеш отримати', HELP.wTitle)}<input id="wTitle" placeholder="Наприклад, теплий плед" maxlength="500"></div>
   <div class="field">${fieldLabel('wLink', 'Посилання на товар', HELP.wLink, true)}<input id="wLink" placeholder="https://…" maxlength="400" inputmode="url"></div>
-  <div class="field">${fieldLabel('wNote', 'Примітка', HELP.wNote, true)}<input id="wNote" placeholder="Колір, розмір, модель" maxlength="200"></div>
+  <div class="field">${fieldLabel('wNote', 'Примітка', HELP.wNote, true)}<input id="wNote" placeholder="Колір, розмір, модель" maxlength="500"></div>
   <button class="btn green mt" data-a="addWish">＋ Додати бажання</button>`;
 }
 
@@ -84,6 +84,20 @@ function toast(t) {
 }
 function daysToNY() { const n = new Date(); return Math.ceil((new Date(n.getFullYear() + 1, 0, 1) - n) / 864e5); }
 function daysWord(n) { const a = n % 10, b = n % 100; if (a === 1 && b !== 11) return 'день'; if (a >= 2 && a <= 4 && (b < 12 || b > 14)) return 'дні'; return 'днів'; }
+const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return 'посилання'; } };
+// Текст із посиланнями: адреси стають короткими клікабельними посиланнями (лише домен), решта екранується
+function linkify(raw) {
+  const s = String(raw || ''), re = /(?:https?:\/\/|www\.)[^\s<>"']+/gi;
+  let out = '', last = 0, m;
+  while ((m = re.exec(s))) {
+    let url = m[0], tail = '';
+    const t = url.match(/[.,;:!?)\]]+$/); if (t) { tail = t[0]; url = url.slice(0, -tail.length); }
+    const href = safeLink(url);
+    out += esc(s.slice(last, m.index)) + (href ? `<a class="ilink" href="${esc(href)}" target="_blank" rel="noopener noreferrer">🔗 ${esc(hostOf(href))}</a>` : esc(url)) + esc(tail);
+    last = m.index + m[0].length;
+  }
+  return out + esc(s.slice(last));
+}
 function safeLink(u) { u = String(u || '').trim(); if (!u) return ''; if (!/^https?:\/\//i.test(u)) u = 'https://' + u; return /^https?:\/\/[^\s<>"']+$/i.test(u) ? u : ''; }
 async function sha256(s) {
   const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('podarunky:' + s));
@@ -271,9 +285,9 @@ function wishItem(w, viewerIsOwner) {
   }
   const cls = ['wish', w.secret ? 'secret' : '', !viewerIsOwner && w.claimedBy === S.me ? 'mine' : '', !viewerIsOwner && w.claimedBy && w.claimedBy !== S.me ? 'taken' : ''].join(' ');
   const by = w.secret && !viewerIsOwner && P(w.addedBy) ? `<div class="note">💡 Ідея від ${esc(P(w.addedBy).name)}</div>` : '';
-  return `<div class="${cls}"><b>${esc(w.title)}</b>${by}
-    ${w.note ? `<div class="note">${esc(w.note)}</div>` : ''}
-    ${link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(link)}</a>` : ''}
+  return `<div class="${cls}"><b>${linkify(w.title)}</b>${by}
+    ${w.note ? `<div class="note">${linkify(w.note)}</div>` : ''}
+    ${link ? `<a class="ilink" href="${esc(link)}" target="_blank" rel="noopener noreferrer">🔗 Відкрити на ${esc(hostOf(link))}</a>` : ''}
     <div class="act">${act}</div></div>`;
 }
 
@@ -294,9 +308,9 @@ function vPerson() {
   <div class="card"><h3>💡 Ідеї від родини</h3>
   <p class="hush">🤫 ${esc(p.name)} цього блоку не бачить</p>
   ${ideas.map(w => wishItem(w, false)).join('')}
-  ${S.ideaOpen ? `<div class="field">${fieldLabel('iTitle', 'Що подаруєш', HELP.iTitle)}<input id="iTitle" placeholder="Наприклад, шарф" maxlength="120"></div>
-    <div class="field">${fieldLabel('iNote', 'Примітка', HELP.iNote, true)}<input id="iNote" placeholder="Колір, розмір" maxlength="200"></div>
-    <div class="row mt"><button class="btn ghost" data-a="ideaToggle">Скасувати</button><button class="btn" data-a="addIdea">Додати й застовбити</button></div>`
+  ${S.ideaOpen ? `<div class="field">${fieldLabel('iTitle', 'Що подаруєш', HELP.iTitle)}<input id="iTitle" placeholder="Наприклад, шарф" maxlength="500"></div>
+    <div class="field">${fieldLabel('iNote', 'Примітка', HELP.iNote, true)}<input id="iNote" placeholder="Колір, розмір" maxlength="500"></div>
+    <div class="row mt"><button class="btn ghost" data-a="ideaToggle">Скасувати</button><button class="btn" data-a="addIdea">Додати</button></div>`
     : `<button class="btn ghost mt" data-a="ideaToggle">＋ Додати свою ідею</button>`}
   </div>`;
 }
@@ -336,7 +350,7 @@ function vClaims() {
   ${keys.length ? keys.map(id => {
     const p = P(id);
     return `<div class="mt"><div class="row">${ava(p)}<b>${esc(p.name)}</b></div>
-    ${by[id].map(w => `<div class="wish mine"><b>${esc(w.title)}</b>${w.note ? `<div class="note">${esc(w.note)}</div>` : ''}
+    ${by[id].map(w => `<div class="wish mine"><b>${linkify(w.title)}</b>${w.note ? `<div class="note">${linkify(w.note)}</div>` : ''}
     <div class="act"><button class="btn ghost small" data-a="unclaim" data-id="${esc(w.id)}">Скасувати</button></div></div>`).join('')}</div>`;
   }).join('') : '<div class="empty mt">Ще нічого не застовблено.<br>Зазирни у вкладку «Родина».</div>'}
   </div>`;
@@ -428,7 +442,7 @@ function vAdmin() {
   <div class="card"><h2>Усі подарунки</h2>
   ${S.wishes.length ? S.wishes.map(w => {
     const o = P(w.owner), c = P(w.claimedBy);
-    return `<div class="wish ${w.secret ? 'secret' : ''}"><b>${esc(w.title)}</b>
+    return `<div class="wish ${w.secret ? 'secret' : ''}"><b>${linkify(w.title)}</b>
       <div class="note">Для: ${esc(o?.name || '—')}${w.secret ? ` · ідея від ${esc(P(w.addedBy)?.name || '—')}` : ''} · ${c ? `дарує ${esc(c.name)}` : 'вільно'}</div>
       <div class="act">${w.claimedBy ? `<button class="btn ghost small" data-a="admUnclaim" data-id="${esc(w.id)}">Зняти бронь</button>` : ''}
       <button class="btn ghost small" data-a="admDelWish" data-id="${esc(w.id)}">${ck('adel:' + w.id) ? 'Точно видалити?' : 'Видалити'}</button></div></div>`;
@@ -531,7 +545,7 @@ async function onAction(el) {
     case 'addWish': {
       const t = val('wTitle'); if (!t) return toast('Напиши, що хочеш');
       try {
-        await addDoc(collection(db, 'wishes'), { owner: S.me, addedBy: S.me, secret: false, title: t.slice(0, 120), link: val('wLink').slice(0, 400), note: val('wNote').slice(0, 200), claimedBy: null, createdAt: serverTimestamp() });
+        await addDoc(collection(db, 'wishes'), { owner: S.me, addedBy: S.me, secret: false, title: t.slice(0, 500), link: val('wLink').slice(0, 400), note: val('wNote').slice(0, 500), claimedBy: null, createdAt: serverTimestamp() });
         S.clear = ['wTitle', 'wLink', 'wNote']; toast('Додано до списку ✨');
       } catch (e) { fail(e); }
       break;
@@ -541,8 +555,8 @@ async function onAction(el) {
     case 'addIdea': {
       const t = val('iTitle'); if (!t) return toast('Напиши ідею');
       try {
-        await addDoc(collection(db, 'wishes'), { owner: S.personId, addedBy: S.me, secret: true, title: t.slice(0, 120), link: '', note: val('iNote').slice(0, 200), claimedBy: S.me, createdAt: serverTimestamp() });
-        S.ideaOpen = false; toast('Ідею додано й застовблено 🤫');
+        await addDoc(collection(db, 'wishes'), { owner: S.personId, addedBy: S.me, secret: true, title: t.slice(0, 500), link: '', note: val('iNote').slice(0, 500), claimedBy: null, createdAt: serverTimestamp() });
+        S.ideaOpen = false; toast('Ідею додано. Якщо даруєш її ти, натисни «Застовбити» 🎁');
       } catch (e) { fail(e); }
       break;
     }
@@ -568,7 +582,7 @@ async function onAction(el) {
     case 'prev': S.quiz.step--; break;
     case 'next':
       if (QUESTIONS[S.quiz.step].type === 'wishes' && val('wTitle')) {
-        try { await addDoc(collection(db, 'wishes'), { owner: S.me, addedBy: S.me, secret: false, title: val('wTitle').slice(0, 120), link: val('wLink').slice(0, 400), note: val('wNote').slice(0, 200), claimedBy: null, createdAt: serverTimestamp() }); S.clear = ['wTitle', 'wLink', 'wNote']; }
+        try { await addDoc(collection(db, 'wishes'), { owner: S.me, addedBy: S.me, secret: false, title: val('wTitle').slice(0, 500), link: val('wLink').slice(0, 400), note: val('wNote').slice(0, 500), claimedBy: null, createdAt: serverTimestamp() }); S.clear = ['wTitle', 'wLink', 'wNote']; }
         catch (e) { fail(e); }
       }
       if (S.quiz.step < QUESTIONS.length - 1) { S.quiz.step++; window.scrollTo(0, 0); break; }
