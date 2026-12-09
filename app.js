@@ -4,10 +4,10 @@ import {
   getFirestore, doc, collection, onSnapshot, setDoc, addDoc, updateDoc, deleteDoc,
   runTransaction, serverTimestamp, deleteField
 } from 'https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore.js';
-import { firebaseConfig, GEMINI_MODELS, GEMINI_TIMEOUT_MS } from './firebase-config.js?v=19';
-import { QUESTIONS, STEPS, COLORS } from './questions.js?v=19';
-import { avatar, AVATAR_KEYS, AVATAR_LABELS } from './avatars.js?v=19';
-import { buildPrompt } from './prompt.js?v=19';
+import { firebaseConfig, GEMINI_MODELS, GEMINI_TIMEOUT_MS } from './firebase-config.js?v=20';
+import { QUESTIONS, STEPS, COLORS } from './questions.js?v=20';
+import { avatar, AVATAR_KEYS, AVATAR_LABELS } from './avatars.js?v=20';
+import { buildPrompt } from './prompt.js?v=20';
 
 const LOG = '[podarunky]';
 const fbApp = initializeApp(firebaseConfig);
@@ -282,6 +282,10 @@ function wishItem(w, viewerIsOwner) {
   } else {
     const c = P(w.claimedBy);
     act = `<span class="tag no">🔒 ${c ? `${g(c, 'Застовбив', 'Застовбила')} ${esc(c.name)}` : 'Вже застовблено'}</span>`;
+  }
+  // автор ідеї може її прибрати (якщо її ще не застовбив хтось інший)
+  if (!viewerIsOwner && w.secret && w.addedBy === S.me && (!w.claimedBy || w.claimedBy === S.me)) {
+    act += `<button class="btn ghost small" data-a="delWish" data-id="${esc(w.id)}">${S.confirmKey === 'del:' + w.id ? 'Точно видалити?' : 'Видалити ідею'}</button>`;
   }
   const cls = ['wish', w.secret ? 'secret' : '', !viewerIsOwner && w.claimedBy === S.me ? 'mine' : '', !viewerIsOwner && w.claimedBy && w.claimedBy !== S.me ? 'taken' : ''].join(' ');
   const by = w.secret && !viewerIsOwner && P(w.addedBy) ? `<div class="note">💡 Ідея від ${esc(P(w.addedBy).name)}</div>` : '';
